@@ -116,16 +116,68 @@ TEST_CASE("dimmer idle heartbeat ignored", "[payloads]")
 
 TEST_CASE("dimmer encode command", "[payloads]")
 {
+    // Default fade is instant (000), Python parity since #50.
     const auto wire = ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{0, 30});
-    TEST_ASSERT_TRUE(bytes_equal(wire, {'S', '0', '3', '0', '1', '0', '3', '0'}));
+    TEST_ASSERT_TRUE(bytes_equal(wire, {'S', '0', '3', '0', '1', '0', '0', '0'}));
+    const auto full = ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{2, 100});
+    TEST_ASSERT_TRUE(bytes_equal(full, {'S', '2', '9', '9', '1', '0', '0', '0'}));
+}
+
+TEST_CASE("dimmer encode command with fade", "[payloads]")
+{
+    const auto f30 = ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{0, 30}, 30);
+    TEST_ASSERT_TRUE(bytes_equal(f30, {'S', '0', '3', '0', '1', '0', '3', '0'}));
+    const auto f255 = ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{1, 50}, 255);
+    TEST_ASSERT_TRUE(bytes_equal(f255, {'S', '1', '5', '0', '1', '2', '5', '5'}));
+    const auto f7 = ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{1, 50}, 7);
+    TEST_ASSERT_TRUE(bytes_equal(f7, {'S', '1', '5', '0', '1', '0', '0', '7'}));
+}
+
+TEST_CASE("dimmer fade out of range is not encoded", "[payloads]")
+{
+    // The module wraps above 255 (300 behaved as 44); never put that on the wire.
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{0, 30}, 256).empty());
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::encode_dim_command(DimmerCommand{0, 30}, -1).empty());
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::encode_dim_off(0, 300).empty());
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::is_valid_dimmer_fade(0));
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::is_valid_dimmer_fade(255));
+    TEST_ASSERT_FALSE(ipbuilding::veldbus::payloads::is_valid_dimmer_fade(256));
 }
 
 TEST_CASE("dimmer encode off", "[payloads]")
 {
     const auto ch0 = ipbuilding::veldbus::payloads::encode_dim_off(0);
-    TEST_ASSERT_TRUE(bytes_equal(ch0, {'C', '0', '0', '0', '1', '0', '3', '0'}));
+    TEST_ASSERT_TRUE(bytes_equal(ch0, {'C', '0', '0', '0', '1', '0', '0', '0'}));
     const auto ch1 = ipbuilding::veldbus::payloads::encode_dim_off(1);
-    TEST_ASSERT_TRUE(bytes_equal(ch1, {'C', '1', '0', '0', '1', '0', '3', '0'}));
+    TEST_ASSERT_TRUE(bytes_equal(ch1, {'C', '1', '0', '0', '1', '0', '0', '0'}));
+    const auto ch1_fade = ipbuilding::veldbus::payloads::encode_dim_off(1, 30);
+    TEST_ASSERT_TRUE(bytes_equal(ch1_fade, {'C', '1', '0', '0', '1', '0', '3', '0'}));
+}
+
+TEST_CASE("dimmer encode status poll", "[payloads]")
+{
+    const auto ch0 = ipbuilding::veldbus::payloads::encode_dimmer_status_poll(0);
+    TEST_ASSERT_TRUE(bytes_equal(ch0, {'I', '0', '0', '0', '0', '0', '0', '0'}));
+    const auto ch7 = ipbuilding::veldbus::payloads::encode_dimmer_status_poll(7);
+    TEST_ASSERT_TRUE(bytes_equal(ch7, {'I', '7', '0', '0', '0', '0', '0', '0'}));
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::encode_dimmer_status_poll(8).empty());
+    TEST_ASSERT_TRUE(ipbuilding::veldbus::payloads::encode_dimmer_status_poll(-1).empty());
+}
+
+TEST_CASE("dimmer status poll reply decodes per channel", "[payloads]")
+{
+    // Live lab replies 2026-08-05: I2000000 -> I0154299 (ch2 100%), I0000000 -> I0154000 (ch0 off).
+    const std::vector<uint8_t> ch2_full = {'I', '0', '1', '5', '4', '2', '9', '9'};
+    const auto full = ipbuilding::veldbus::payloads::decode_dimmer_status(as_span(ch2_full));
+    TEST_ASSERT_TRUE(full.has_value());
+    TEST_ASSERT_EQUAL(2, full->channel);
+    TEST_ASSERT_EQUAL(100, full->level_percent);
+
+    const std::vector<uint8_t> ch0_off = {'I', '0', '1', '5', '4', '0', '0', '0'};
+    const auto off = ipbuilding::veldbus::payloads::decode_dimmer_status(as_span(ch0_off));
+    TEST_ASSERT_TRUE(off.has_value());
+    TEST_ASSERT_EQUAL(0, off->channel);
+    TEST_ASSERT_EQUAL(0, off->level_percent);
 }
 
 TEST_CASE("dimmer encode toggle", "[payloads]")

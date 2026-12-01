@@ -197,4 +197,9 @@ void DeviceRegistry::seed_relay_state(const DeviceKey &key, const std::string &s
     relay_states_[key] = RelayState{state, state_code};
 }
 
+void DeviceRegistry::seed_dimmer_state(const DeviceKey &key, int level_percent, const std::string &internal_value_code)
+{
+    dimmer_states_[key] = DimmerState{level_percent, internal_value_code};
+}
+
 }  // namespace ipbuilding::registry

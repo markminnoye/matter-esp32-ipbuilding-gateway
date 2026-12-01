@@ -57,14 +57,18 @@ Volledige taken en “done when”-criteria staan in het [design spec §11](../s
   doet dezelfde sweep synchroon vóór de poll/rx-tasks starten, seedt de registry
   (`seed_relay_state`, geen listener-trigger) en de Matter-endpoints lezen die
   seed bij `create_endpoints()` — geen HTTP nodig, geen fysieke toggle na herstart.
-- **Initiële status na boot — dimmer: geaccepteerde limitatie, native-parity.**
-  Er bestaat **geen** UDP-equivalent voor dimmer-statuslezing — ook de fysieke
-  IPBox leest dit niet uit bij boot (zelfde evidence, §2: "Geen per-kanaal sweep
-  voor dimmer of input"). Dimmerkanalen blijven daarom "uit"/onbekend tot het
-  eerste `S`/`C`/hold-dim-event, exact zoals de fysieke installatie. Bewust
-  **geen** HTTP-hydration (`GET /api.html?method=statuses`) toegevoegd — de
-  Python-gateway doet dit sinds [`b592105f`](https://github.com/markminnoye/IPBuilding-Gateway/commit/b592105f),
-  maar de embedded firmware blijft binnen de IPBuilding-veldbusstack (UDP/1001).
+- **Initiële status na boot — dimmer: geïmplementeerd (2026-12-01), UDP-only, veldtest open.**
+  De eerdere conclusie "geen UDP-equivalent" is **achterhaald**: RE-evidence
+  ([`2026-08-05_dimmer_I_ch_000000_status_poll.md`](https://github.com/markminnoye/IPBuilding-Gateway/blob/main/resources_and_docs/evidence/2026-08-05_dimmer_I_ch_000000_status_poll.md))
+  bevestigt een per-kanaal statusread `I<ch>000000` (8 bytes) → `I0154<ch><vv>`
+  (IPBuilding 03.07 controle). Het 5-byte `I<CH>00` selecteert op de IP0300 géén
+  kanaal. `run_boot_sweep()` in `udp_bus_manager` doet nu relay én dimmer, seedt
+  de registry (`seed_dimmer_state`) en `create_dimmer_endpoint()` start met OnOff +
+  CurrentLevel uit die seed. Nog steeds geen HTTP-hydration — blijft UDP/1001.
+  Veldtest: serial `Boot sweep dimmer … ch<n> -> <x>%` en Apple Home toont het
+  juiste niveau na herstart.
+- **Dimmer-fade:** `S`/`C` eindigen op `1<fade>` (000–255, ~0,1 s/eenheid);
+  standaard nu `000` (direct), Python-pariteit #50.
 
 ## E4 — Gen 2 (deferred)
 

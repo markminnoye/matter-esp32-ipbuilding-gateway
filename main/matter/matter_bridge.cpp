@@ -193,22 +193,29 @@ esp_err_t create_relay_endpoint(node_t *node, endpoint_t *aggregator, const regi
 }
 
 esp_err_t create_dimmer_endpoint(node_t *node, endpoint_t *aggregator, const registry::ModuleConfig &module,
-                                 const registry::ChannelConfig &channel)
+                                 const registry::ChannelConfig &channel, const registry::DeviceRegistry &registry)
 {
     const std::string entity_id = registry::make_entity_id(module.ip, registry::ModuleType::Dimmer, channel.ch);
     endpoint_t *ep = create_bridged_node(node, aggregator, channel.name, entity_id);
     ESP_RETURN_ON_FALSE(ep != nullptr, ESP_FAIL, TAG, "Failed to create dimmer endpoint for %s", entity_id.c_str());
 
-    // No UDP boot-sweep equivalent exists for dimmer status (RE evidence
-    // 2026-06-12: even the native IPBox does not read this back at boot), so
-    // this stays "off" until the first S/C/hold-dim event — accepted native
-    // parity gap, not worked around with HTTP.
+    // Seeded by the UDP boot sweep (I<ch>000000 -> I0154<ch><vv>, RE evidence
+    // 2026-08-05) in udp_bus_manager::start(), before this runs. A channel
+    // that did not answer stays "off" until its first S/C/T reply. When the
+    // lamp is off, CurrentLevel keeps its default: the module's own last-level
+    // memory decides the level on the next On (T<ch>991000).
+    const registry::DeviceKey key{module.ip, registry::ModuleType::Dimmer, channel.ch};
+    const auto seeded_state = registry.get_dimmer_state(key);
+    const int seeded_percent = seeded_state.has_value() ? seeded_state->level_percent : -1;
+
     endpoint::dimmable_light::config_t config;
-    config.on_off.on_off = false;
+    config.on_off.on_off = seeded_percent > 0;
+    if (seeded_percent > 0) {
+        config.level_control.current_level = nullable<uint8_t>(percent_to_matter_level(seeded_percent));
+    }
     ESP_RETURN_ON_ERROR(endpoint::dimmable_light::add(ep, &config), TAG, "Failed to add dimmer device type for %s",
                         entity_id.c_str());
 
-    const registry::DeviceKey key{module.ip, registry::ModuleType::Dimmer, channel.ch};
     s_devices.push_back(BridgedDevice{endpoint::get_id(ep), BridgeKind::Dimmer, key, channel.name});
     return ESP_OK;
 }
@@ -316,7 +323,7 @@ esp_err_t create_endpoints(node_t *node, const registry::DeviceRegistry &registr
             if (module.type == registry::ModuleType::Relay) {
                 err = create_relay_endpoint(node, aggregator, module, channel, registry);
             } else if (module.type == registry::ModuleType::Dimmer) {
-                err = create_dimmer_endpoint(node, aggregator, module, channel);
+                err = create_dimmer_endpoint(node, aggregator, module, channel, registry);
             } else {
                 continue;  // Input modules: listener only in Gen 1, no Matter export.
             }

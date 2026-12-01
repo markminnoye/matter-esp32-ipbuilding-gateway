@@ -51,6 +51,7 @@ public:
     // never fires a Matter attribute::update before the bridge endpoints
     // exist — callers apply this before matter::init()/create_endpoints().
     void seed_relay_state(const DeviceKey &key, const std::string &state, const std::string &state_code);
+    void seed_dimmer_state(const DeviceKey &key, int level_percent, const std::string &internal_value_code);
 
 private:
     void handle_relay(const std::string &module_ip, Span<const uint8_t> data);

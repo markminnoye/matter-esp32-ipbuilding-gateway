@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -307,80 +308,131 @@ bool wait_for_field_bus_reachability(const registry::DeviceRegistry &registry)
     return false;
 }
 
-// Cold-boot relay status sweep (native IPBox behaviour, RE evidence
-// 2026-06-12): I<CH>00 -> I000<CH><state>, one query per configured relay
-// channel, run synchronously before poll_task/rx_task claim the socket so
-// there is no RX race. Seeds DeviceRegistry so Matter endpoints can start
-// with the true physical state instead of a hardcoded "off" default.
-// Dimmer has no analogous UDP status-read (not even the IPBox itself does
-// this at boot) — that gap is accepted, not worked around with HTTP.
-void run_relay_boot_sweep(registry::DeviceRegistry &registry)
+// Sends one boot-sweep status query to a module channel and waits for the
+// matching reply, retrying up to kBootSweepChannelRetries times. `try_seed`
+// gets every datagram from the module and returns true once it decoded and
+// seeded the reply for this channel; anything else is drained as stale.
+// Returns true when the channel was seeded. Sets *queried when at least one
+// query left the socket.
+bool boot_sweep_channel(const std::string &module_ip, const char *kind, int channel,
+                        const std::vector<uint8_t> &query,
+                        const std::function<bool(Span<const uint8_t>)> &try_seed, bool *queried)
 {
     std::vector<uint8_t> buffer(kMaxDatagram);
-    int queried = 0;
-    int seeded = 0;
+    *queried = false;
 
-    for (const auto &module : registry.active_modules()) {
-        if (module.type != registry::ModuleType::Relay) {
+    for (int attempt = 0; attempt < kBootSweepChannelRetries; ++attempt) {
+        if (attempt > 0) {
+            vTaskDelay(pdMS_TO_TICKS(kFieldBusProbeIntervalMs));
+        }
+
+        if (send_datagram(module_ip.c_str(), Span<const uint8_t>(query.data(), query.size())) != ESP_OK) {
             continue;
         }
+        *queried = true;
+
+        const TickType_t recv_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kFieldBusProbeIntervalMs);
+        while (static_cast<int32_t>(recv_deadline - xTaskGetTickCount()) > 0) {
+            sockaddr_in source = {};
+            socklen_t source_len = sizeof(source);
+            const int received = recvfrom(s_socket, buffer.data(), buffer.size(), 0,
+                                          reinterpret_cast<sockaddr *>(&source), &source_len);
+            if (received < 0) {
+                break;
+            }
+
+            char ip_str[INET_ADDRSTRLEN] = {};
+            inet_ntoa_r(source.sin_addr, ip_str, sizeof(ip_str));
+            const auto packet = Span<const uint8_t>(buffer.data(), static_cast<std::size_t>(received));
+
+            if (module_ip == ip_str && try_seed(packet)) {
+                return true;
+            }
+            ESP_LOGD(TAG, "Boot sweep %s %s ch%d: draining stale reply from %s data=%s", kind, module_ip.c_str(),
+                     channel, ip_str, format_payload_preview(packet).c_str());
+        }
+    }
+
+    ESP_LOGW(TAG, "Boot sweep %s %s ch%d: no matching reply after %d attempts", kind, module_ip.c_str(), channel,
+             kBootSweepChannelRetries);
+    return false;
+}
+
+// Cold-boot status sweep, run synchronously before poll_task/rx_task claim
+// the socket so there is no RX race. Seeds DeviceRegistry so Matter
+// endpoints start in the true physical state instead of a hardcoded "off".
+//
+// Relay (native IPBox behaviour, RE evidence 2026-06-12):
+//   I<CH>00 -> I000<CH><state>, one query per configured relay channel.
+// Dimmer (IPBuilding 03.07 controle, RE evidence 2026-08-05):
+//   I<ch>000000 -> I0154<ch><vv>, one query per configured dimmer channel.
+//   Not the 5-byte I<CH>00 form — that does not select a channel on IP0300.
+//   Same as Python gateway/state_poll.py sweep_dimmer_states().
+void run_boot_sweep(registry::DeviceRegistry &registry)
+{
+    int relay_queried = 0;
+    int relay_seeded = 0;
+    int dimmer_queried = 0;
+    int dimmer_seeded = 0;
+
+    for (const auto &module : registry.active_modules()) {
+        if (module.type != registry::ModuleType::Relay && module.type != registry::ModuleType::Dimmer) {
+            continue;
+        }
+        const bool is_relay = module.type == registry::ModuleType::Relay;
+
         for (const auto &channel : module.channels) {
-            const auto query = payloads::encode_relay_status_query(channel.ch);
-            bool channel_seeded = false;
+            const registry::DeviceKey key{module.ip, module.type, channel.ch};
+            bool queried = false;
+            bool seeded = false;
 
-            for (int attempt = 0; attempt < kBootSweepChannelRetries && !channel_seeded; ++attempt) {
-                if (attempt > 0) {
-                    vTaskDelay(pdMS_TO_TICKS(kFieldBusProbeIntervalMs));
-                }
-
-                const esp_err_t send_err =
-                    send_datagram(module.ip.c_str(), Span<const uint8_t>(query.data(), query.size()));
-                if (send_err != ESP_OK) {
+            if (is_relay) {
+                const auto query = payloads::encode_relay_status_query(channel.ch);
+                seeded = boot_sweep_channel(
+                    module.ip, "relay", channel.ch, query,
+                    [&](Span<const uint8_t> packet) {
+                        const auto status = payloads::decode_relay_status(packet);
+                        if (!status || status->channel != channel.ch) {
+                            return false;
+                        }
+                        registry.seed_relay_state(key, status->state, status->state_code);
+                        ESP_LOGI(TAG, "Boot sweep relay %s ch%d -> %s", module.ip.c_str(), channel.ch,
+                                 status->state.c_str());
+                        return true;
+                    },
+                    &queried);
+                relay_queried += queried ? 1 : 0;
+                relay_seeded += seeded ? 1 : 0;
+            } else {
+                const auto query = payloads::encode_dimmer_status_poll(channel.ch);
+                if (query.empty()) {
+                    ESP_LOGW(TAG, "Boot sweep dimmer %s: invalid channel %d — skipped", module.ip.c_str(),
+                             channel.ch);
                     continue;
                 }
-                if (attempt == 0) {
-                    ++queried;
-                }
-
-                const TickType_t recv_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kFieldBusProbeIntervalMs);
-                while (static_cast<int32_t>(recv_deadline - xTaskGetTickCount()) > 0 && !channel_seeded) {
-                    sockaddr_in source = {};
-                    socklen_t source_len = sizeof(source);
-                    const int received = recvfrom(s_socket, buffer.data(), buffer.size(), 0,
-                                                  reinterpret_cast<sockaddr *>(&source), &source_len);
-                    if (received < 0) {
-                        break;
-                    }
-
-                    char ip_str[INET_ADDRSTRLEN] = {};
-                    inet_ntoa_r(source.sin_addr, ip_str, sizeof(ip_str));
-                    const auto packet = Span<const uint8_t>(buffer.data(), static_cast<std::size_t>(received));
-                    const auto status = payloads::decode_relay_status(packet);
-
-                    if (!status || module.ip != ip_str || status->channel != channel.ch) {
-                        ESP_LOGD(TAG, "Boot sweep relay %s ch%d: draining stale reply from %s data=%s",
-                                 module.ip.c_str(), channel.ch, ip_str, format_payload_preview(packet).c_str());
-                        continue;
-                    }
-
-                    registry.seed_relay_state(registry::DeviceKey{module.ip, registry::ModuleType::Relay, channel.ch},
-                                              status->state, status->state_code);
-                    ++seeded;
-                    channel_seeded = true;
-                    ESP_LOGI(TAG, "Boot sweep relay %s ch%d -> %s", module.ip.c_str(), channel.ch,
-                             status->state.c_str());
-                }
-
-                if (!channel_seeded && attempt + 1 == kBootSweepChannelRetries) {
-                    ESP_LOGW(TAG, "Boot sweep relay %s ch%d: no matching reply after %d attempts", module.ip.c_str(),
-                             channel.ch, kBootSweepChannelRetries);
-                }
+                seeded = boot_sweep_channel(
+                    module.ip, "dimmer", channel.ch, query,
+                    [&](Span<const uint8_t> packet) {
+                        // decode_dimmer_status() already rejects the I0154999 idle heartbeat.
+                        const auto status = payloads::decode_dimmer_status(packet);
+                        if (!status || status->channel != channel.ch) {
+                            return false;
+                        }
+                        registry.seed_dimmer_state(key, status->level_percent, status->internal_value_code);
+                        ESP_LOGI(TAG, "Boot sweep dimmer %s ch%d -> %d%%", module.ip.c_str(), channel.ch,
+                                 status->level_percent);
+                        return true;
+                    },
+                    &queried);
+                dimmer_queried += queried ? 1 : 0;
+                dimmer_seeded += seeded ? 1 : 0;
             }
         }
     }
 
-    if (queried > 0) {
-        ESP_LOGI(TAG, "Boot sweep complete: %d/%d relay channel(s) seeded", seeded, queried);
+    if (relay_queried > 0 || dimmer_queried > 0) {
+        ESP_LOGI(TAG, "Boot sweep complete: %d/%d relay, %d/%d dimmer channel(s) seeded", relay_seeded,
+                 relay_queried, dimmer_seeded, dimmer_queried);
     }
 }
 
@@ -439,7 +491,7 @@ esp_err_t start(registry::DeviceRegistry &registry)
     // Synchronous, before poll_task/rx_task spawn: no other task consumes
     // the socket yet, so single-shot send/recv per channel is race-free.
     wait_for_field_bus_reachability(registry);
-    run_relay_boot_sweep(registry);
+    run_boot_sweep(registry);
     drain_udp_rx_socket();
 
     s_next_input_poll = 0;
