@@ -27,7 +27,7 @@ Desk-lab partial acceptance is possible without IPBuilding VLAN. Full E1 accepta
 ## Prerequisites
 
 - E0 accepted (dual-netif, Matter stack starts)
-- ESP-IDF v5.5.4; WiFi SSID/password in menuconfig
+- ESP-IDF v5.5.6; WiFi SSID/password in menuconfig
 - `config/devices.json` present (copy from `config/examples/devices.example.json` on first build)
 - Serial monitor at 115200 baud
 - **Desk-lab:** Ethernet link-up optional; no module replies expected

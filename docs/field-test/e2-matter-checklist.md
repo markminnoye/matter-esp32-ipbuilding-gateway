@@ -27,7 +27,7 @@ Desk-lab partial acceptance is possible without IPBuilding VLAN (commissioning +
 ## Prerequisites
 
 - E1 accepted (poll + commando's fysiek gevalideerd)
-- ESP-IDF v5.5.4; WiFi SSID/password in menuconfig (thuis-LAN — Matter over WiFi)
+- ESP-IDF v5.5.6; WiFi SSID/password in menuconfig (thuis-LAN — Matter over WiFi)
 - `config/devices.json` met productie-kanalen (`active:true` + `semantic_type`)
 - iPhone met Apple Home op hetzelfde thuis-LAN
 - **VLAN/cabinet:** Ethernet op IPBuilding VLAN; modules op `.30` (relay), `.40` (dimmer)

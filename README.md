@@ -30,16 +30,18 @@ ESP32-S3-ETH
 
 ## Development setup (macOS)
 
-### 1. Install ESP-IDF v5.5.4 (EIM)
+### 1. Install ESP-IDF v5.5.6 (EIM)
 
 Recommended for Matter development (esp-matter maintainer guidance, v5.5.x line):
 
 ```bash
 brew tap espressif/eim && brew trust espressif/eim && brew install eim
-eim install -i v5.5.4 -t esp32s3 --idf-features=mcp -p ~/.espressif
-eim select v5.5.4
-source ~/.espressif/tools/activate_idf_v5.5.4.sh
+eim install -i v5.5.6 -t esp32s3 --idf-features=mcp -p ~/.espressif
+eim select v5.5.6
+source ~/.espressif/tools/activate_idf_v5.5.6.sh
 ```
+
+> **Side-by-side installs:** IDF patch releases of the same line (e.g. 5.5.4 and 5.5.6) share `~/.espressif/tools/espidf.constraints.v5.5.txt`. Installing a newer one can make the older `idf.py` fail its Python-requirements check (seen 2026-12-01: `esptool~=4.14`). Fix: `~/.espressif/tools/python/v5.5.4/venv/bin/python -m pip install -c ~/.espressif/tools/espidf.constraints.v5.5.txt -r ~/.espressif/v5.5.4/esp-idf/tools/requirements/requirements.core.txt`.
 
 Use `eim run "idf.py build"` when the environment is not activated (e.g. Cursor MCP). Add the activation script to your shell profile, or run it in each terminal session before building.
 

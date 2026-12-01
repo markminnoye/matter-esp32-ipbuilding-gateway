@@ -47,7 +47,7 @@
 - Relay boot-sweep al gedaan (`9822fd2`)
 - Nog open: watchdog, OTA, factory reset (Identify-knop, [#2](https://github.com/markminnoye/matter-esp32-ipbuilding-gateway/issues/2))
 
-**Volgende stap:** E3 ethernet-provisioning veldtest — DHCP-lease op desk-lab + fallback-gedrag op VLAN zonder DHCP-server bevestigen (kan niet lokaal gebuild/geflashed worden vanuit deze sessie — geen ESP-IDF toolchain beschikbaar)
+**Volgende stap:** E3 ethernet-provisioning veldtest — DHCP-lease op desk-lab + fallback-gedrag op VLAN zonder DHCP-server bevestigen (lokaal bouwen/flashen: ESP-IDF v5.5.6 via EIM, zie README)
 
 **Beslissingen H1/H2 (opgelost 2026-07-12):**
 - **H1:** WiFi-bereik — niet van toepassing, kast is **kunststof** (geen metalen afscherming); geen externe antenne nodig

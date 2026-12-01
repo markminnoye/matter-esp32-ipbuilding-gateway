@@ -6,7 +6,7 @@ Manual verification after flashing E0 firmware to Waveshare ESP32-S3-ETH.
 
 ## Prerequisites
 
-- ESP-IDF v5.5.4 installed; WiFi SSID/password set in menuconfig
+- ESP-IDF v5.5.6 installed; WiFi SSID/password set in menuconfig
 - Board connected via USB-C; Ethernet cable to IPBuilding VLAN (UniFi port)
 - Serial monitor at 115200 baud
 
