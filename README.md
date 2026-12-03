@@ -84,6 +84,15 @@ cd test/payload
 idf.py build
 ```
 
+Run them on the host (no board needed) with the Linux target:
+
+```bash
+cd test/payload
+idf.py --preview set-target linux build && ./build/ipbuilding_payload_test.elf
+```
+
+Type `*` at the Unity menu to run all tests.
+
 ## Related repos
 
 | Repo | Role |

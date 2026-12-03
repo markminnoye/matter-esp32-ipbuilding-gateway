@@ -10,10 +10,12 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 ### Added
 
 - **IP0300PoE:** dimmer-statussweep bij boot via `I<ch>000000` → `I0154<ch><vv>`, één query per geconfigureerd dimmerkanaal (zelfde sweep als relay, RE-evidence 2026-08-05). Matter Dimmable Light-endpoints starten nu met het echte niveau in plaats van "uit". Pariteit met Python `sweep_dimmer_states`.
+- **Runtime status-refresh (relay + dimmer):** elk geconfigureerd kanaal wordt elke 300 s en 0,5 s na de laatste wandknop-event (`B-…E`, debounced) opnieuw gelezen (`I<CH>00` / `I<ch>000000`, 90 ms tussen queries). Wandknoppen schakelen peer-to-peer zonder de hub, dus Matter/Apple Home bleef tot reboot op de oude stand staan. Antwoorden lopen via de rx-task en werken Matter alleen bij wijziging bij. Port van Python `ActuatorStateRefresher` (IPBuilding-Gateway #54, #55).
 - **IP0300PoE:** fade-veld in `S`/`C`-frames (`1<fade>`, 000–255) als optionele parameter van `encode_dim_command` / `encode_dim_off`; een fade buiten 0–255 wordt niet verstuurd (module wrapt).
 
 ### Changed
 
+- **Unity-tests (`test/payload`):** component met `WHOLE_ARCHIVE`, zodat testcases in extra bestanden meegelinkt worden; draaien ook op host (`idf.py --preview set-target linux`).
 - **Boot sweep (relay + dimmer):** een module die tijdens de query van haar eerste kanaal niets terugstuurt, wordt als offline beschouwd en haar overige kanalen worden overgeslagen (i.p.v. ~2,5 s per kanaal). Modules antwoorden op élk kanaalnummer (ook onbestaande, labotest 2026-12-03), dus "geen enkel datagram" betekent echt onbereikbaar.
 - **Boot sweep:** een laat antwoord voor een ander geconfigureerd kanaal van dezelfde module wordt alsnog geseed i.p.v. weggegooid; dat kanaal wordt niet opnieuw bevraagd. Per module komt een waarschuwing met de kanalen zonder beginstatus.
 - **IP0300PoE:** standaard-fade is nu direct (`000`) in plaats van `030`: `S<ch><code>1000` / `C<ch>001000`. Pariteit met Python-gateway #50.

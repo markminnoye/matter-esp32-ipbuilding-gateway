@@ -137,7 +137,8 @@ void DeviceRegistry::handle_dimmer(const std::string &module_ip, Span<const uint
     DimmerState next{status->level_percent, status->internal_value_code};
     dimmer_states_[key] = next;
 
-    ESP_LOGI(TAG, "REPLY dimmer %s ch%d level=%d%% (code=%s)", module_ip.c_str(), channel, next.level_percent,
+    // Unchanged replies (runtime state refresh every 300 s) stay at DEBUG.
+    ESP_LOGD(TAG, "REPLY dimmer %s ch%d level=%d%% (code=%s)", module_ip.c_str(), channel, next.level_percent,
              next.internal_value_code.c_str());
     if (old_level != next.level_percent) {
         ESP_LOGI(TAG, "REPLY dimmer %s ch%d changed: %d -> %d%%", module_ip.c_str(), channel, old_level,
@@ -167,10 +168,18 @@ void DeviceRegistry::handle_input(const std::string &module_ip, Span<const uint8
         return;
     }
 
+    const char *action = nullptr;
     if (event->type == veldbus::payloads::InputEventType::Press) {
-        ESP_LOGI(TAG, "REPLY input %s button %s: press", module_ip.c_str(), event->id_hex.c_str());
+        action = "press";
     } else if (event->type == veldbus::payloads::InputEventType::Release) {
-        ESP_LOGI(TAG, "REPLY input %s button %s: release", module_ip.c_str(), event->id_hex.c_str());
+        action = "release";
+    }
+    if (action == nullptr) {
+        return;
+    }
+    ESP_LOGI(TAG, "REPLY input %s button %s: %s", module_ip.c_str(), event->id_hex.c_str(), action);
+    if (button_listener_) {
+        button_listener_(module_ip, ButtonEvent{action, event->id_hex});
     }
 }
 
