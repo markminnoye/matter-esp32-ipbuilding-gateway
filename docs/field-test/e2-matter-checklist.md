@@ -112,7 +112,7 @@ Achtergrond: esp_matter's standaard `StartUpOnOff = 0` deed de bridge bij elke b
 **Resultaat 2026-12-03** (firmware `claude/matter-startup-no-tx`, ESP-IDF v5.5.6, live installatie; relay `.30` ch10 aan, dimmer `.40` ch0 aan op 100 %, overige kanalen uit):
 
 - *Boot met fabric* (flash + reset): 0× `TX command` in 45 s log; alle 5 endpoints gesynct vanuit de boot sweep; lampen ongewijzigd.
-- *Boot na NVS-erase*: 0× `TX command` in 50 s log; 1× `Startup write ep=6 "Bureau [40.1.2]" cluster=0x0008 attr=0x0000 ignored (no veldbus TX)` (LevelControl-init van het dimmerkanaal dat uit stond); lampen ongewijzigd. Vóór de fix stuurde exact deze boot `C0001000` + `C1001000`.
+- *Boot na NVS-erase*: 0× `TX command` in 50 s log; 1× `Startup write ep=6 "Bureau [40.1.2]" cluster=0x0008 attr=0x0000 ignored (no veldbus TX)` (LevelControl-init van het dimmerkanaal dat uit stond); lampen ongewijzigd. Vóór de fix stuurde exact deze boot `C0001000` + `C1001000`. Een extra controle-boot daarna las via de boot sweep nog steeds relay ch10 aan en dimmer ch0 100 % (de modules zelf bevestigen dat er niets geschakeld is).
 - Nog open: Apple Home-weergave en commandopad na hercommissioning (laatste twee rijen).
 
 ## MVP-gate (beslist A3, herzien 2026-07-12)
