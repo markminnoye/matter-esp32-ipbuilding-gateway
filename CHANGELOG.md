@@ -14,6 +14,8 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 
 ### Changed
 
+- **Boot sweep (relay + dimmer):** een module die tijdens de query van haar eerste kanaal niets terugstuurt, wordt als offline beschouwd en haar overige kanalen worden overgeslagen (i.p.v. ~2,5 s per kanaal). Modules antwoorden op élk kanaalnummer (ook onbestaande, labotest 2026-12-03), dus "geen enkel datagram" betekent echt onbereikbaar.
+- **Boot sweep:** een laat antwoord voor een ander geconfigureerd kanaal van dezelfde module wordt alsnog geseed i.p.v. weggegooid; dat kanaal wordt niet opnieuw bevraagd. Per module komt een waarschuwing met de kanalen zonder beginstatus.
 - **IP0300PoE:** standaard-fade is nu direct (`000`) in plaats van `030`: `S<ch><code>1000` / `C<ch>001000`. Pariteit met Python-gateway #50.
 
 ## [0.1.2-e3] - 2026-08-27
