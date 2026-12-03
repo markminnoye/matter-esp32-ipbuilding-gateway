@@ -10,6 +10,7 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 ### Added
 
 - **IP0300PoE:** dimmer-statussweep bij boot via `I<ch>000000` → `I0154<ch><vv>`, één query per geconfigureerd dimmerkanaal (zelfde sweep als relay, RE-evidence 2026-08-05). Matter Dimmable Light-endpoints starten nu met het echte niveau in plaats van "uit". Pariteit met Python `sweep_dimmer_states`.
+- **Matter:** Basic Information `VendorName` / `ProductName` zijn nu „IPBuilding” / „IPBuilding Gateway” (menuconfig `MATTER_VENDOR_NAME` / `MATTER_PRODUCT_NAME`) i.p.v. CHIP's `TEST_VENDOR` / `TEST_PRODUCT`, waardoor Apple Home de bridge als naamloze „Matter Accessory” toonde. Via een eigen Device Instance Info-provider (`CONFIG_CUSTOM_DEVICE_INSTANCE_INFO_PROVIDER=y`); VID/PID, serienummer en hardwareversie blijven ongewijzigd. Bestaand lokaal `sdkconfig`: zet die optie ook daar (of menuconfig → esp_matter → Device Instance Info Provider → Custom). Controllers lezen de namen bij commissioning — opnieuw toevoegen om ze te zien.
 - **IP0300PoE:** fade-veld in `S`/`C`-frames (`1<fade>`, 000–255) als optionele parameter van `encode_dim_command` / `encode_dim_off`; een fade buiten 0–255 wordt niet verstuurd (module wrapt).
 
 ### Changed
