@@ -15,6 +15,7 @@
 #include "lwip/sockets.h"
 #include "sdkconfig.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -309,17 +310,18 @@ bool wait_for_field_bus_reachability(const registry::DeviceRegistry &registry)
 }
 
 // Sends one boot-sweep status query to a module channel and waits for the
-// matching reply, retrying up to kBootSweepChannelRetries times. `try_seed`
-// gets every datagram from the module and returns true once it decoded and
-// seeded the reply for this channel; anything else is drained as stale.
-// Returns true when the channel was seeded. Sets *queried when at least one
-// query left the socket.
+// matching reply, retrying up to kBootSweepChannelRetries times. `on_packet`
+// gets every datagram from the module and returns true once the reply for
+// this channel has been seeded (a late reply for another channel of the same
+// module may be seeded on the way — see run_boot_sweep). Datagrams from other
+// hosts are drained. Sets *heard when any datagram from the module arrived,
+// so the caller can tell an offline module from a slow channel.
+// Returns true when the channel was seeded.
 bool boot_sweep_channel(const std::string &module_ip, const char *kind, int channel,
                         const std::vector<uint8_t> &query,
-                        const std::function<bool(Span<const uint8_t>)> &try_seed, bool *queried)
+                        const std::function<bool(Span<const uint8_t>)> &on_packet, bool *heard)
 {
     std::vector<uint8_t> buffer(kMaxDatagram);
-    *queried = false;
 
     for (int attempt = 0; attempt < kBootSweepChannelRetries; ++attempt) {
         if (attempt > 0) {
@@ -329,7 +331,6 @@ bool boot_sweep_channel(const std::string &module_ip, const char *kind, int chan
         if (send_datagram(module_ip.c_str(), Span<const uint8_t>(query.data(), query.size())) != ESP_OK) {
             continue;
         }
-        *queried = true;
 
         const TickType_t recv_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kFieldBusProbeIntervalMs);
         while (static_cast<int32_t>(recv_deadline - xTaskGetTickCount()) > 0) {
@@ -345,10 +346,13 @@ bool boot_sweep_channel(const std::string &module_ip, const char *kind, int chan
             inet_ntoa_r(source.sin_addr, ip_str, sizeof(ip_str));
             const auto packet = Span<const uint8_t>(buffer.data(), static_cast<std::size_t>(received));
 
-            if (module_ip == ip_str && try_seed(packet)) {
-                return true;
+            if (module_ip == ip_str) {
+                *heard = true;
+                if (on_packet(packet)) {
+                    return true;
+                }
             }
-            ESP_LOGD(TAG, "Boot sweep %s %s ch%d: draining stale reply from %s data=%s", kind, module_ip.c_str(),
+            ESP_LOGD(TAG, "Boot sweep %s %s ch%d: not the awaited reply from %s data=%s", kind, module_ip.c_str(),
                      channel, ip_str, format_payload_preview(packet).c_str());
         }
     }
@@ -358,8 +362,9 @@ bool boot_sweep_channel(const std::string &module_ip, const char *kind, int chan
     return false;
 }
 
-// Cold-boot status sweep, run synchronously before poll_task/rx_task claim
-// the socket so there is no RX race. Seeds DeviceRegistry so Matter
+// Boot-time status sweep over every configured relay and dimmer channel.
+// Runs synchronously before poll_task/rx_task exist, so nothing else reads
+// the socket and there is no RX race. Seeds DeviceRegistry so Matter
 // endpoints start in the true physical state instead of a hardcoded "off".
 //
 // Relay (native IPBox behaviour, RE evidence 2026-06-12):
@@ -368,11 +373,20 @@ bool boot_sweep_channel(const std::string &module_ip, const char *kind, int chan
 //   I<ch>000000 -> I0154<ch><vv>, one query per configured dimmer channel.
 //   Not the 5-byte I<CH>00 form — that does not select a channel on IP0300.
 //   Same as Python gateway/state_poll.py sweep_dimmer_states().
+//
+// Robustness (lab test 2026-12-03):
+// - Modules answer a status query for every channel number, even channels
+//   that do not exist (reply "off"/0%). A module that sends nothing at all
+//   while its first channel is swept is offline: its remaining channels are
+//   skipped instead of costing ~2.5 s each.
+// - A cold path can delay replies by seconds. A late reply for another
+//   configured channel of the same module is seeded when it arrives instead
+//   of being drained, and that channel is not queried again.
 void run_boot_sweep(registry::DeviceRegistry &registry)
 {
-    int relay_queried = 0;
+    int relay_total = 0;
     int relay_seeded = 0;
-    int dimmer_queried = 0;
+    int dimmer_total = 0;
     int dimmer_seeded = 0;
 
     for (const auto &module : registry.active_modules()) {
@@ -380,59 +394,103 @@ void run_boot_sweep(registry::DeviceRegistry &registry)
             continue;
         }
         const bool is_relay = module.type == registry::ModuleType::Relay;
+        const char *kind = is_relay ? "relay" : "dimmer";
 
+        std::vector<int> configured;
         for (const auto &channel : module.channels) {
-            const registry::DeviceKey key{module.ip, module.type, channel.ch};
-            bool queried = false;
-            bool seeded = false;
-
-            if (is_relay) {
-                const auto query = payloads::encode_relay_status_query(channel.ch);
-                seeded = boot_sweep_channel(
-                    module.ip, "relay", channel.ch, query,
-                    [&](Span<const uint8_t> packet) {
-                        const auto status = payloads::decode_relay_status(packet);
-                        if (!status || status->channel != channel.ch) {
-                            return false;
-                        }
-                        registry.seed_relay_state(key, status->state, status->state_code);
-                        ESP_LOGI(TAG, "Boot sweep relay %s ch%d -> %s", module.ip.c_str(), channel.ch,
-                                 status->state.c_str());
-                        return true;
-                    },
-                    &queried);
-                relay_queried += queried ? 1 : 0;
-                relay_seeded += seeded ? 1 : 0;
-            } else {
-                const auto query = payloads::encode_dimmer_status_poll(channel.ch);
-                if (query.empty()) {
-                    ESP_LOGW(TAG, "Boot sweep dimmer %s: invalid channel %d — skipped", module.ip.c_str(),
-                             channel.ch);
-                    continue;
-                }
-                seeded = boot_sweep_channel(
-                    module.ip, "dimmer", channel.ch, query,
-                    [&](Span<const uint8_t> packet) {
-                        // decode_dimmer_status() already rejects the I0154999 idle heartbeat.
-                        const auto status = payloads::decode_dimmer_status(packet);
-                        if (!status || status->channel != channel.ch) {
-                            return false;
-                        }
-                        registry.seed_dimmer_state(key, status->level_percent, status->internal_value_code);
-                        ESP_LOGI(TAG, "Boot sweep dimmer %s ch%d -> %d%%", module.ip.c_str(), channel.ch,
-                                 status->level_percent);
-                        return true;
-                    },
-                    &queried);
-                dimmer_queried += queried ? 1 : 0;
-                dimmer_seeded += seeded ? 1 : 0;
+            if (!is_relay && payloads::encode_dimmer_status_poll(channel.ch).empty()) {
+                ESP_LOGW(TAG, "Boot sweep dimmer %s: invalid channel %d — skipped", module.ip.c_str(), channel.ch);
+                continue;
             }
+            configured.push_back(channel.ch);
+        }
+        const auto is_configured = [&](int ch) {
+            return std::find(configured.begin(), configured.end(), ch) != configured.end();
+        };
+        std::vector<int> seeded;
+        const auto is_seeded = [&](int ch) { return std::find(seeded.begin(), seeded.end(), ch) != seeded.end(); };
+
+        // Seeds whatever configured channel this datagram reports (once per
+        // channel). Returns the reported channel, or -1 if it is no status reply.
+        const auto seed_from_packet = [&](Span<const uint8_t> packet) -> int {
+            if (is_relay) {
+                const auto status = payloads::decode_relay_status(packet);
+                if (!status) {
+                    return -1;
+                }
+                if (is_configured(status->channel) && !is_seeded(status->channel)) {
+                    registry.seed_relay_state(registry::DeviceKey{module.ip, module.type, status->channel},
+                                              status->state, status->state_code);
+                    seeded.push_back(status->channel);
+                    ESP_LOGI(TAG, "Boot sweep relay %s ch%d -> %s", module.ip.c_str(), status->channel,
+                             status->state.c_str());
+                }
+                return status->channel;
+            }
+            // decode_dimmer_status() already rejects the I0154999 idle heartbeat.
+            const auto status = payloads::decode_dimmer_status(packet);
+            if (!status) {
+                return -1;
+            }
+            if (is_configured(status->channel) && !is_seeded(status->channel)) {
+                registry.seed_dimmer_state(registry::DeviceKey{module.ip, module.type, status->channel},
+                                           status->level_percent, status->internal_value_code);
+                seeded.push_back(status->channel);
+                ESP_LOGI(TAG, "Boot sweep dimmer %s ch%d -> %d%%", module.ip.c_str(), status->channel,
+                         status->level_percent);
+            }
+            return status->channel;
+        };
+
+        bool heard_from_module = false;
+        for (size_t i = 0; i < configured.size(); ++i) {
+            const int ch = configured[i];
+            if (is_seeded(ch)) {
+                continue;  // already seeded by a late reply
+            }
+            const auto query = is_relay ? payloads::encode_relay_status_query(ch)
+                                        : payloads::encode_dimmer_status_poll(ch);
+            boot_sweep_channel(
+                module.ip, kind, ch, query,
+                [&](Span<const uint8_t> packet) {
+                    seed_from_packet(packet);
+                    return is_seeded(ch);
+                },
+                &heard_from_module);
+
+            if (!heard_from_module) {
+                const size_t remaining = configured.size() - i - 1;
+                if (remaining > 0) {
+                    ESP_LOGW(TAG, "Boot sweep %s %s: module sent nothing — skipping %u remaining channel(s)", kind,
+                             module.ip.c_str(), static_cast<unsigned>(remaining));
+                }
+                break;
+            }
+        }
+
+        if (seeded.size() < configured.size()) {
+            std::string missing;
+            for (int ch : configured) {
+                if (!is_seeded(ch)) {
+                    missing += (missing.empty() ? "" : ",") + std::to_string(ch);
+                }
+            }
+            ESP_LOGW(TAG, "Boot sweep %s %s: no initial state for ch %s (stays off until first status event)", kind,
+                     module.ip.c_str(), missing.c_str());
+        }
+
+        if (is_relay) {
+            relay_total += static_cast<int>(configured.size());
+            relay_seeded += static_cast<int>(seeded.size());
+        } else {
+            dimmer_total += static_cast<int>(configured.size());
+            dimmer_seeded += static_cast<int>(seeded.size());
         }
     }
 
-    if (relay_queried > 0 || dimmer_queried > 0) {
-        ESP_LOGI(TAG, "Boot sweep complete: %d/%d relay, %d/%d dimmer channel(s) seeded", relay_seeded,
-                 relay_queried, dimmer_seeded, dimmer_queried);
+    if (relay_total > 0 || dimmer_total > 0) {
+        ESP_LOGI(TAG, "Boot sweep complete: %d/%d relay, %d/%d dimmer channel(s) seeded", relay_seeded, relay_total,
+                 dimmer_seeded, dimmer_total);
     }
 }
 
