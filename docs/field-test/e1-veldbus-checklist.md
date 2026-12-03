@@ -114,7 +114,8 @@ Poll replies are **not** channel state — they confirm the module is alive (mat
 | TX poll | `TX poll -> 10.10.1.40 payload=I9900` | Hub poll to dimmer module |
 | RX dimmer | `RX reply <- 10.10.1.40 … data=I0154999` | Idle heartbeat — no level |
 | TX command | `TX command -> 10.10.1.30 payload=S1000` | Hub relay on (gang ch10) |
-| TX command | `TX command -> 10.10.1.40 payload=S1301030` | Hub dimmer level (bureau ch1, 30%) |
+| TX command | `TX command -> 10.10.1.40 payload=S1301000` | Hub dimmer level (bureau ch1, 30%, fade `000`) |
+| Boot sweep | `Boot sweep dimmer 10.10.1.40 ch1 -> 30%` | `I1000000` → `I0154130` at startup |
 | State (E1.3) | `REPLY relay … ch=10 state=on` | After `S`/`C` command or unsolicited status |
 | State (E1.3) | `REPLY dimmer … ch=1 level=30` | After dim command or level reply (`I0154030`) |
 | Input poll | `TX poll -> 10.10.1.50 payload=I0000` | Hub poll to input module (required for slave mode) |

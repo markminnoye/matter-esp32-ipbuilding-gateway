@@ -23,6 +23,16 @@ std::string percent_to_value_code(int level)
     return std::string(buffer, 2);
 }
 
+// Caller guarantees 0 <= fade <= 255.
+std::string fade_digits(int fade)
+{
+    char buffer[4] = {};
+    buffer[0] = static_cast<char>('0' + (fade / 100));
+    buffer[1] = static_cast<char>('0' + ((fade / 10) % 10));
+    buffer[2] = static_cast<char>('0' + (fade % 10));
+    return std::string(buffer, 3);
+}
+
 std::optional<int> value_code_to_percent(std::string_view code)
 {
     int value = 0;
@@ -56,16 +66,38 @@ std::string_view as_ascii_view(Span<const uint8_t> data)
 
 }  // namespace
 
-std::vector<uint8_t> encode_dim_command(const DimmerCommand &cmd)
+bool is_valid_dimmer_fade(int fade)
 {
+    return fade >= 0 && fade <= kDimmerFadeMax;
+}
+
+std::vector<uint8_t> encode_dim_command(const DimmerCommand &cmd, int fade)
+{
+    if (!is_valid_dimmer_fade(fade)) {
+        return {};
+    }
     const std::string code = percent_to_value_code(cmd.level);
-    const std::string wire = "S" + std::to_string(cmd.channel) + code + "1030";
+    const std::string wire = "S" + std::to_string(cmd.channel) + code + "1" + fade_digits(fade);
     return std::vector<uint8_t>(wire.begin(), wire.end());
 }
 
-std::vector<uint8_t> encode_dim_off(int channel)
+std::vector<uint8_t> encode_dim_off(int channel, int fade)
 {
-    const std::string wire = "C" + std::to_string(channel) + "001030";
+    if (!is_valid_dimmer_fade(fade)) {
+        return {};
+    }
+    // Value 00 is the cut (older modules land C<ch>99… at full brightness);
+    // the fade field is separate.
+    const std::string wire = "C" + std::to_string(channel) + "001" + fade_digits(fade);
+    return std::vector<uint8_t>(wire.begin(), wire.end());
+}
+
+std::vector<uint8_t> encode_dimmer_status_poll(int channel)
+{
+    if (channel < 0 || channel > 7) {
+        return {};
+    }
+    const std::string wire = "I" + std::to_string(channel) + "000000";
     return std::vector<uint8_t>(wire.begin(), wire.end());
 }
 
