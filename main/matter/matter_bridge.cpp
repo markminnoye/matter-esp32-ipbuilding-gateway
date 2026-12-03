@@ -43,6 +43,26 @@ registry::DeviceRegistry *s_registry = nullptr;
 // the chip stack lock, so a plain bool is enough to break the echo loop.
 bool s_sync_in_progress = false;
 
+// False until start_state_sync() has run, i.e. after esp_matter::start() has
+// returned. esp_matter::start() blocks until chip::Server::Init() is done, and
+// that init runs the OnOff / LevelControl cluster init callbacks, which apply
+// StartUpOnOff / StartUpCurrentLevel through ordinary attribute writes. Those
+// writes reach handle_attribute_update() as PRE_UPDATE, exactly like a
+// controller write. Field test 2026-12-03: with esp_matter's default
+// StartUpOnOff = 0 (Off) this sent C<ch>001000 to both dimmer channels at boot
+// and switched the lamps off. Only controller writes after startup may reach
+// the field bus.
+bool s_commands_enabled = false;
+
+// Startup behaviour for every lighting endpoint: null = keep the previous
+// value. The bridge owns the start state (boot sweep seed + state push in
+// start_state_sync()); the CHIP server must not invent one.
+template <typename LightConfig>
+void keep_previous_on_startup(LightConfig &config)
+{
+    config.on_off_lighting.start_up_on_off = nullable<uint8_t>();
+}
+
 // FanControl fan-mode values for FanModeSequence Off/High.
 constexpr uint8_t kFanModeOff = chip::to_underlying(FanControl::FanModeEnum::kOff);
 constexpr uint8_t kFanModeHigh = chip::to_underlying(FanControl::FanModeEnum::kHigh);
@@ -171,6 +191,7 @@ esp_err_t create_relay_endpoint(node_t *node, endpoint_t *aggregator, const regi
         // Unit endpoints (field test 2026-07-12); On/Off Light reports correctly.
         endpoint::on_off_light::config_t config;
         config.on_off.on_off = initial_on;
+        keep_previous_on_startup(config);
         err = endpoint::on_off_light::add(ep, &config);
         kind = BridgeKind::RelaySwitch;
         break;
@@ -180,6 +201,7 @@ esp_err_t create_relay_endpoint(node_t *node, endpoint_t *aggregator, const regi
     default: {
         endpoint::on_off_light::config_t config;
         config.on_off.on_off = initial_on;
+        keep_previous_on_startup(config);
         err = endpoint::on_off_light::add(ep, &config);
         kind = BridgeKind::RelayLight;
         break;
@@ -210,6 +232,8 @@ esp_err_t create_dimmer_endpoint(node_t *node, endpoint_t *aggregator, const reg
 
     endpoint::dimmable_light::config_t config;
     config.on_off.on_off = seeded_percent > 0;
+    keep_previous_on_startup(config);
+    config.level_control_lighting.start_up_current_level = nullable<uint8_t>();
     if (seeded_percent > 0) {
         config.level_control.current_level = nullable<uint8_t>(percent_to_matter_level(seeded_percent));
     }
@@ -355,6 +379,16 @@ esp_err_t handle_attribute_update(attribute::callback_type_t type, uint16_t endp
         return ESP_OK;
     }
 
+    if (!s_commands_enabled) {
+        // Stack startup (StartUpOnOff / StartUpCurrentLevel, NVS restore), not a
+        // controller. start_state_sync() overwrites the attribute with the
+        // real veldbus state afterwards.
+        ESP_LOGI(TAG, "Startup write ep=%u \"%s\" cluster=0x%04lx attr=0x%04lx ignored (no veldbus TX)", endpoint_id,
+                 device->name.c_str(), static_cast<unsigned long>(cluster_id),
+                 static_cast<unsigned long>(attribute_id));
+        return ESP_OK;
+    }
+
     esp_err_t err = ESP_OK;
 
     if (cluster_id == OnOff::Id && attribute_id == OnOff::Attributes::OnOff::Id) {
@@ -409,13 +443,21 @@ esp_err_t handle_attribute_update(attribute::callback_type_t type, uint16_t endp
     return ESP_OK;
 }
 
-void push_all_relay_states()
+// Pushes the known veldbus state (boot sweep) into every endpoint. Needed
+// because OnOff and CurrentLevel are non-volatile in esp_matter: on a boot with
+// NVS data, attribute::create() restores the last persisted value over the
+// boot-sweep seed, so the attribute can differ from the real load.
+void push_all_states()
 {
     if (s_registry == nullptr) {
         return;
     }
     for (const auto &device : s_devices) {
         if (device.kind == BridgeKind::Dimmer) {
+            const auto state = s_registry->get_dimmer_state(device.key);
+            if (state.has_value()) {
+                on_dimmer_state(device.key, *state);
+            }
             continue;
         }
         const auto state = s_registry->get_relay_state(device.key);
@@ -431,9 +473,15 @@ void start_state_sync(registry::DeviceRegistry &registry)
     s_registry = &registry;
     registry.set_relay_state_listener(on_relay_state);
     registry.set_dimmer_state_listener(on_dimmer_state);
-    // Re-push boot-sweep state now that endpoints exist and subscriptions are live.
-    push_all_relay_states();
-    ESP_LOGI(TAG, "State sync active (veldbus -> Matter attributes)");
+    // Re-push boot-sweep state now that the stack has started: overwrites
+    // persisted NVS values with the real state (no TX: s_sync_in_progress).
+    push_all_states();
+    {
+        // Same lock as the attribute callback, so the flag flips between writes.
+        lock::ScopedChipStackLock stack_lock(portMAX_DELAY);
+        s_commands_enabled = true;
+    }
+    ESP_LOGI(TAG, "State sync active (veldbus -> Matter attributes); Matter -> veldbus commands enabled");
 }
 
 }  // namespace ipbuilding::matter::bridge

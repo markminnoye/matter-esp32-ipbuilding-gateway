@@ -89,6 +89,31 @@ Serial toont bij boot de mapping: `Endpoint <id> <- <ip>:<type>:<ch> "<naam>"`.
 | Dimmer "aan" na "uit" herstelt het slider-niveau (niet 100%) | N/A | ☑ |
 | **Fan:** toggle én speed-slider vanuit Apple Home schakelen relay — bevestig of PercentSetting-writes ook FanMode zetten (aanname fan-server) | N/A | ☑ |
 | Geen command-echo-loop (sync-update triggert geen TX) | ☑ | ☑ |
+| **Geen TX bij boot (2026-12-03):** tussen `Boot sweep …` en `State sync active … commands enabled` verschijnt geen enkele `TX command ->` en schakelt geen lamp — zie E2.4b | ☑ | ☑ |
+
+### E2.4b — Geen TX bij boot (regressietest bug 2026-12-03)
+
+Achtergrond: esp_matter's standaard `StartUpOnOff = 0` deed de bridge bij elke boot `C<ch>001000` sturen; dimmers die aan stonden gingen uit. **Deze test schakelt echte lampen als hij faalt** — doe hem op een moment dat dat geen kwaad kan.
+
+1. Zet minstens één dimmerkanaal en één relaykanaal **aan** (wandknop of Apple Home) en laat één kanaal van elk type **uit**.
+2. **Boot met fabric:** reset de ESP32 (RST-knop of `idf.py -p /dev/cu.usbmodem* monitor` → Ctrl-T Ctrl-R) en volg de seriële log tot `State sync active (veldbus -> Matter attributes); Matter -> veldbus commands enabled`.
+3. **Boot zonder fabric (zwaarste geval, oorspronkelijke bug):** `parttool.py --port /dev/cu.usbmodem* --partition-table-offset 0xc000 erase_partition --partition-name=nvs` (partitietabel staat op `0xc000`, niet op de standaard `0x8000` — zonder die optie: *Partition does not exist*), reset, en volg opnieuw de log. Daarna opnieuw commissioneren in Apple Home.
+4. Controleer bij beide boots:
+
+| Check | Boot met fabric | Boot na NVS-erase |
+|-------|-----------------|-------------------|
+| Geen `TX command ->` en geen `Matter -> veldbus:` tussen `Boot sweep complete` en `… commands enabled` | ☑ | ☑ |
+| Lampen die aan stonden blijven fysiek aan, uit blijft uit (ook dimniveau ongewijzigd) | ☑ | ☑ |
+| Eventuele `Startup write ep=… ignored (no veldbus TX)`-regels: noteren (ze zijn verwacht en onschadelijk) | ☑ geen | ☑ 1× (ep=6 LevelControl) |
+| `Sync veldbus -> Matter: … ep=… on/level=…` voor elk kanaal uit de boot sweep | ☑ | ☑ |
+| Apple Home toont na het openen de echte stand (aan/uit + dimniveau) | ☐ | ☐ |
+| Daarna: toggle en dim vanuit Apple Home sturen wél `TX command ->` (commandopad niet geblokkeerd) | ☐ | ☐ |
+
+**Resultaat 2026-12-03** (firmware `claude/matter-startup-no-tx`, ESP-IDF v5.5.6, live installatie; relay `.30` ch10 aan, dimmer `.40` ch0 aan op 100 %, overige kanalen uit):
+
+- *Boot met fabric* (flash + reset): 0× `TX command` in 45 s log; alle 5 endpoints gesynct vanuit de boot sweep; lampen ongewijzigd.
+- *Boot na NVS-erase*: 0× `TX command` in 50 s log; 1× `Startup write ep=6 "Bureau [40.1.2]" cluster=0x0008 attr=0x0000 ignored (no veldbus TX)` (LevelControl-init van het dimmerkanaal dat uit stond); lampen ongewijzigd. Vóór de fix stuurde exact deze boot `C0001000` + `C1001000`. Een extra controle-boot daarna las via de boot sweep nog steeds relay ch10 aan en dimmer ch0 100 % (de modules zelf bevestigen dat er niets geschakeld is).
+- Nog open: Apple Home-weergave en commandopad na hercommissioning (laatste twee rijen).
 
 ## MVP-gate (beslist A3, herzien 2026-07-12)
 
@@ -120,7 +145,8 @@ Commissioning-code verschijnt op serial bij eerste boot (of na factory reset: `i
 | Boot | `Aggregator endpoint 1 (bridge root)` | Node presenteert zich als Matter-bridge |
 | Boot | `Endpoint 2 <- 10.10.1.30:relay:10 "Inkom"` | Veldbus-kanaal → Matter endpoint mapping; naam = NodeLabel |
 | Boot | `Created 28 veldbus-mapped endpoints` | Bridge klaar vóór `esp_matter::start` |
-| Boot | `State sync active (veldbus -> Matter attributes)` | E2.3 listener geregistreerd |
+| Boot | `Startup write ep=5 "Living" cluster=0x0006 attr=0x0000 ignored (no veldbus TX)` | Write van de Matter-stack zelf tijdens `esp_matter::start()` (StartUp-gedrag / NVS) — bewust niet doorgestuurd |
+| Boot | `State sync active (veldbus -> Matter attributes); Matter -> veldbus commands enabled` | E2.3 listener geregistreerd, boot-sweep-status in alle endpoints gezet; vanaf hier gaan controller-writes naar de veldbus |
 | Matter → veldbus | `Matter -> veldbus: ep=2 "Inkom" on_off=1` | Controller-commando; direct gevolgd door `TX command ->` |
 | Matter → veldbus | `Matter -> veldbus: ep=5 "Bureau" level=127 (50%)` | Dim-commando (Matter 1–254 → veldbus 0–100%) |
 | veldbus → Matter | `Sync veldbus -> Matter: 10.10.1.30:relay:10 ep=2 on` | Statuswijziging op de bus → attribute update |
@@ -134,6 +160,7 @@ Commissioning-code verschijnt op serial bij eerste boot (of na factory reset: `i
 - Dimmer uit = `C<ch>001000`; aan = `T<ch>991000` (laatst-niveau-geheugen). Expliciet niveau (slider) = `S<ch><code>1000`. Laatste drie cijfers = fade (standaard `000` direct; vóór 2026-12-01 was dat `030`). `CurrentLevel` blijft bij "uit" op het laatste niveau staan (Matter-semantiek) en wordt na de statusreply gesynct.
 - Fan-endpoints gebruiken FanControl met sequence Off/High; Apple toont een ventilator-tegel. FanMode én PercentSetting worden beide afgehandeld (defensief — relay-commando's zijn absoluut, dubbel commando is onschadelijk); veldtest moet bevestigen wat Apple daadwerkelijk schrijft.
 - De echo-guard (`s_sync_in_progress`) voorkomt dat een veldbus→Matter sync opnieuw een veldbus-commando triggert.
+- **Startup-guard (`s_commands_enabled`, 2026-12-03):** `esp_matter::start()` wacht tot `chip::Server::Init()` klaar is; die init past `StartUpOnOff`/`StartUpCurrentLevel` toe via gewone attribute-writes. Tot `start_state_sync()` klaar is stuurt de bridge daarom niets naar de veldbus. `StartUpOnOff` en `StartUpCurrentLevel` staan op null (vorige waarde), en `start_state_sync()` zet de boot-sweep-status in alle relay- én dimmer-endpoints, omdat OnOff/CurrentLevel non-volatile zijn en NVS anders de seed overschrijft.
 - **Relay boot-status:** `udp_bus_manager::start()` doet vóór de poll/rx-tasks een UDP-only sweep (`I<CH>00` → `I000<CH><state>`, native IPBox-gedrag) over alle actieve relay-kanalen en seedt `DeviceRegistry` zonder listeners te triggeren; `create_endpoints()` leest die seed voor de initiële `on_off`-waarde. **Dimmer heeft geen analoog** — dat blijft bewust "uit" tot het eerste event (geen HTTP-workaround).
 
 ---

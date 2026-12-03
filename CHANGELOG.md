@@ -18,6 +18,10 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 - **Boot sweep:** een laat antwoord voor een ander geconfigureerd kanaal van dezelfde module wordt alsnog geseed i.p.v. weggegooid; dat kanaal wordt niet opnieuw bevraagd. Per module komt een waarschuwing met de kanalen zonder beginstatus.
 - **IP0300PoE:** standaard-fade is nu direct (`000`) in plaats van `030`: `S<ch><code>1000` / `C<ch>001000`. Pariteit met Python-gateway #50.
 
+### Fixed
+
+- **Matter bridge:** bij het opstarten van de Matter-stack werden geen controller-writes maar de eigen startup-writes van CHIP naar de veldbus gestuurd, waardoor lampen fysiek schakelden (veldtest 2026-12-03: beide dimmerkanalen `C<ch>001000` → uit, direct na de boot sweep die ze op 100 % zag). Oorzaak: esp_matter zet voor lighting-endpoints `StartUpOnOff = 0` (Off) en `StartUpCurrentLevel = 0` (minimum); `chip::Server::Init()` (binnen `esp_matter::start()`) past die toe via gewone attribute-writes, die als `PRE_UPDATE` in de bridge-callback belandden. Fix: (1) de callback stuurt geen veldbuscommando's tot `start_state_sync()` klaar is (log `Startup write … ignored (no veldbus TX)`); (2) `StartUpOnOff` en `StartUpCurrentLevel` staan op null (vorige waarde behouden); (3) na de start wordt de boot-sweep-status van álle endpoints (relay én dimmer) in de attributen gezet, zodat een in NVS bewaarde OnOff/CurrentLevel de echte stand niet meer overschrijft.
+
 ## [0.1.2-e3] - 2026-08-27
 
 ### Changed
