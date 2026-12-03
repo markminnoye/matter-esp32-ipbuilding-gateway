@@ -10,6 +10,7 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 ### Added
 
 - **IP0300PoE:** dimmer-statussweep bij boot via `I<ch>000000` → `I0154<ch><vv>`, één query per geconfigureerd dimmerkanaal (zelfde sweep als relay, RE-evidence 2026-08-05). Matter Dimmable Light-endpoints starten nu met het echte niveau in plaats van "uit". Pariteit met Python `sweep_dimmer_states`.
+- **Matter Identify:** „Identificeer” in Apple Home laat de echte lamp/relay/ventilator 2× knipperen via de veldbus (1 s stappen) en herstelt daarna de oorspronkelijke stand (dimmer: hetzelfde niveau). Eén knipperreeks tegelijk; genegeerd tot de startup-sync klaar is.
 - **Matter:** Basic Information `VendorName` / `ProductName` zijn nu „IPBuilding” / „IPBuilding Gateway” (menuconfig `MATTER_VENDOR_NAME` / `MATTER_PRODUCT_NAME`) i.p.v. CHIP's `TEST_VENDOR` / `TEST_PRODUCT`, waardoor Apple Home de bridge als naamloze „Matter Accessory” toonde. Via een eigen Device Instance Info-provider (`CONFIG_CUSTOM_DEVICE_INSTANCE_INFO_PROVIDER=y`); VID/PID, serienummer en hardwareversie blijven ongewijzigd. Bestaand lokaal `sdkconfig`: zet die optie ook daar (of menuconfig → esp_matter → Device Instance Info Provider → Custom). Controllers lezen de namen bij commissioning — opnieuw toevoegen om ze te zien.
 - **IP0300PoE:** fade-veld in `S`/`C`-frames (`1<fade>`, 000–255) als optionele parameter van `encode_dim_command` / `encode_dim_off`; een fade buiten 0–255 wordt niet verstuurd (module wrapt).
 
@@ -18,6 +19,8 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 - **Boot sweep (relay + dimmer):** een module die tijdens de query van haar eerste kanaal niets terugstuurt, wordt als offline beschouwd en haar overige kanalen worden overgeslagen (i.p.v. ~2,5 s per kanaal). Modules antwoorden op élk kanaalnummer (ook onbestaande, labotest 2026-12-03), dus "geen enkel datagram" betekent echt onbereikbaar.
 - **Boot sweep:** een laat antwoord voor een ander geconfigureerd kanaal van dezelfde module wordt alsnog geseed i.p.v. weggegooid; dat kanaal wordt niet opnieuw bevraagd. Per module komt een waarschuwing met de kanalen zonder beginstatus.
 - **IP0300PoE:** standaard-fade is nu direct (`000`) in plaats van `030`: `S<ch><code>1000` / `C<ch>001000`. Pariteit met Python-gateway #50.
+
+- **Matter:** relay-kanalen met `semantic_type: switch` zijn nu een **On/Off Plug-in Unit** (Apple Home: stopcontact, „Weergeven als” schakelaar/licht/ventilator) i.p.v. On/Off Light. De workaround van 2026-07-12 (verouderde OnOff-stand op Plug-in Unit) dateert van vóór de boot sweep en de startup-statuspush; hertest in E2.5. Opnieuw commissioneren nodig om het nieuwe type te zien.
 
 ### Fixed
 

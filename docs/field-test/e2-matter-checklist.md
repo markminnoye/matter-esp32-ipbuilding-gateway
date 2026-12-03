@@ -38,7 +38,7 @@ Desk-lab partial acceptance is possible without IPBuilding VLAN (commissioning +
 |----------------|-------------------|-----------|
 | relay `semantic_type: light` | On/Off Light | aan/uit |
 | relay `semantic_type: fan` | Fan (FanControl, Off/High) | aan/uit |
-| relay `semantic_type: switch` | On/Off Plug-in Unit | aan/uit |
+| relay `semantic_type: switch` | On/Off Plug-in Unit (sinds 2026-12-03; daarvoor On/Off Light) | aan/uit; Apple Home „Weergeven als” schakelaar/stopcontact/licht/ventilator |
 | dimmer kanaal | Dimmable Light | aan/uit + niveau |
 
 Serial toont bij boot de mapping: `Endpoint <id> <- <ip>:<type>:<ch> "<naam>"`.
@@ -106,14 +106,27 @@ Achtergrond: esp_matter's standaard `StartUpOnOff = 0` deed de bridge bij elke b
 | Lampen die aan stonden blijven fysiek aan, uit blijft uit (ook dimniveau ongewijzigd) | ☑ | ☑ |
 | Eventuele `Startup write ep=… ignored (no veldbus TX)`-regels: noteren (ze zijn verwacht en onschadelijk) | ☑ geen | ☑ 1× (ep=6 LevelControl) |
 | `Sync veldbus -> Matter: … ep=… on/level=…` voor elk kanaal uit de boot sweep | ☑ | ☑ |
-| Apple Home toont na het openen de echte stand (aan/uit + dimniveau) | ☐ | ☐ |
+| Apple Home toont na het openen de echte stand (aan/uit + dimniveau) | ☐ | ☑ (na hercommissioning 2026-12-03) |
 | Daarna: toggle en dim vanuit Apple Home sturen wél `TX command ->` (commandopad niet geblokkeerd) | ☐ | ☐ |
 
 **Resultaat 2026-12-03** (firmware `claude/matter-startup-no-tx`, ESP-IDF v5.5.6, live installatie; relay `.30` ch10 aan, dimmer `.40` ch0 aan op 100 %, overige kanalen uit):
 
 - *Boot met fabric* (flash + reset): 0× `TX command` in 45 s log; alle 5 endpoints gesynct vanuit de boot sweep; lampen ongewijzigd.
 - *Boot na NVS-erase*: 0× `TX command` in 50 s log; 1× `Startup write ep=6 "Bureau [40.1.2]" cluster=0x0008 attr=0x0000 ignored (no veldbus TX)` (LevelControl-init van het dimmerkanaal dat uit stond); lampen ongewijzigd. Vóór de fix stuurde exact deze boot `C0001000` + `C1001000`. Een extra controle-boot daarna las via de boot sweep nog steeds relay ch10 aan en dimmer ch0 100 % (de modules zelf bevestigen dat er niets geschakeld is).
-- Nog open: Apple Home-weergave en commandopad na hercommissioning (laatste twee rijen).
+- Na hercommissioning (Apple-fabric, VendorId `0x1349`): Apple Home toonde alle kanalen in de juiste stand. Nog open: commandopad (laatste rij).
+- Let op: de seriële poort openen reset deze ESP32-S3 (USB-Serial-JTAG). Lees de log dus niet uit tijdens commissioning — een reset midden in Apple's setup gaf *Pairing Failed* (fabric stond al in NVS, Apple Home niet).
+
+### E2.5 — Identify + Plug-in Unit (2026-12-03)
+
+| Check | VLAN/cabinet |
+|-------|--------------|
+| „Identificeer” in Apple Home (setup of accessoire-instellingen) laat de echte lamp/relay 2× knipperen (1 s stappen) en zet ze terug in de oorspronkelijke stand | ☐ |
+| Serial: `Identify ep=… "<naam>": blink 2x, restore on/off` gevolgd door `TX command ->`-regels | ☐ |
+| Dimmer die aan stond: na het knipperen terug op hetzelfde niveau | ☐ |
+| `semantic_type: switch` (bv. „Keuken rookmelder”) verschijnt als stopcontact; „Weergeven als” werkt | ☐ |
+| Plug-in Unit: aan/uit-stand in Apple Home volgt de echte relay (bij openen app, na toggle, na wandknop) — hertest van het probleem van 2026-07-12 | ☐ |
+
+Device type wordt bij commissioning gelezen: bestaande bridge verwijderen en opnieuw toevoegen om het nieuwe type te zien.
 
 ## MVP-gate (beslist A3, herzien 2026-07-12)
 

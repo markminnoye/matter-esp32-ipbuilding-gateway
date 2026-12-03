@@ -7,6 +7,8 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_matter.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include <app-common/zap-generated/cluster-enums.h>
 #include <app-common/zap-generated/ids/Attributes.h>
@@ -187,12 +189,14 @@ esp_err_t create_relay_endpoint(node_t *node, endpoint_t *aggregator, const regi
         break;
     }
     case registry::SemanticType::Switch: {
-        // Apple Home does not reliably reflect OnOff state on bridged Plug-in
-        // Unit endpoints (field test 2026-07-12); On/Off Light reports correctly.
-        endpoint::on_off_light::config_t config;
+        // On/Off Plug-in Unit: Apple Home shows a socket and offers "Display
+        // as" (switch / outlet / light / fan). Field test 2026-07-12 saw stale
+        // OnOff state on this type, before the boot sweep, the startup guard
+        // and the full state push existed; re-test 2026-12-03 (E2.2 checklist).
+        endpoint::on_off_plug_in_unit::config_t config;
         config.on_off.on_off = initial_on;
         keep_previous_on_startup(config);
-        err = endpoint::on_off_light::add(ep, &config);
+        err = endpoint::on_off_plug_in_unit::add(ep, &config);
         kind = BridgeKind::RelaySwitch;
         break;
     }
@@ -327,6 +331,64 @@ esp_err_t command_on_off(const BridgedDevice &device, bool on)
                                        on ? veldbus::payloads::RelayAction::On : veldbus::payloads::RelayAction::Off);
 }
 
+// ---- Identify ("Identificeer" in Apple Home) --------------------------------
+// Blinks the real load twice so the user can see which channel an accessory
+// is, then restores the state it had. Runs in its own task: the identify
+// callback runs on the CHIP task and must not block.
+
+constexpr TickType_t kIdentifyStepDelay = pdMS_TO_TICKS(1000);
+constexpr int kIdentifyBlinks = 2;
+
+struct IdentifyJob {
+    BridgedDevice device;
+    bool was_on = false;
+    int level_percent = 0;  // dimmer only: level to restore (0 = was off)
+};
+
+bool s_identify_busy = false;  // one blink at a time; read/written under the CHIP lock
+
+void set_load(const IdentifyJob &job, bool on)
+{
+    const BridgedDevice &d = job.device;
+    esp_err_t err = ESP_OK;
+    if (d.kind == BridgeKind::Dimmer) {
+        if (!on) {
+            err = veldbus::send_dimmer_off(d.key.module_ip.c_str(), d.key.channel);
+        } else if (job.was_on && job.level_percent > 0) {
+            err = veldbus::send_dimmer_command(d.key.module_ip.c_str(), d.key.channel, job.level_percent);
+        } else {
+            err = veldbus::send_dimmer_toggle(d.key.module_ip.c_str(), d.key.channel);  // last level
+        }
+    } else {
+        err = veldbus::send_relay_command(d.key.module_ip.c_str(), d.key.channel,
+                                          on ? veldbus::payloads::RelayAction::On : veldbus::payloads::RelayAction::Off);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Identify ep=%u: veldbus command failed: %s", d.endpoint_id, esp_err_to_name(err));
+    }
+}
+
+void identify_task(void *arg)
+{
+    IdentifyJob *job = static_cast<IdentifyJob *>(arg);
+    ESP_LOGI(TAG, "Identify ep=%u \"%s\": blink %dx, restore %s", job->device.endpoint_id, job->device.name.c_str(),
+             kIdentifyBlinks, job->was_on ? "on" : "off");
+    for (int i = 0; i < kIdentifyBlinks; ++i) {
+        set_load(*job, !job->was_on);
+        vTaskDelay(kIdentifyStepDelay);
+        set_load(*job, job->was_on);
+        if (i + 1 < kIdentifyBlinks) {
+            vTaskDelay(kIdentifyStepDelay);
+        }
+    }
+    {
+        lock::ScopedChipStackLock stack_lock(portMAX_DELAY);
+        s_identify_busy = false;
+    }
+    delete job;
+    vTaskDelete(nullptr);
+}
+
 }  // namespace
 
 esp_err_t create_endpoints(node_t *node, const registry::DeviceRegistry &registry)
@@ -447,6 +509,56 @@ esp_err_t handle_attribute_update(attribute::callback_type_t type, uint16_t endp
 // because OnOff and CurrentLevel are non-volatile in esp_matter: on a boot with
 // NVS data, attribute::create() restores the last persisted value over the
 // boot-sweep seed, so the attribute can differ from the real load.
+esp_err_t handle_identify(identification::callback_type_t type, uint16_t endpoint_id, uint8_t effect_id)
+{
+    // Runs on the CHIP task (stack lock held). STOP and the stop/finish
+    // effects need nothing: the blink is short and always restores the state.
+    using Effect = Identify::EffectIdentifierEnum;
+    if (type == identification::STOP || !s_commands_enabled) {
+        return ESP_OK;
+    }
+    if (type == identification::EFFECT &&
+        (effect_id == chip::to_underlying(Effect::kStopEffect) ||
+         effect_id == chip::to_underlying(Effect::kFinishEffect))) {
+        return ESP_OK;
+    }
+    const BridgedDevice *device = find_by_endpoint(endpoint_id);
+    if (device == nullptr) {
+        return ESP_OK;  // root / aggregator: nothing physical to blink
+    }
+    if (s_identify_busy) {
+        ESP_LOGI(TAG, "Identify ep=%u ignored: another blink is running", endpoint_id);
+        return ESP_OK;
+    }
+
+    auto *job = new IdentifyJob{*device};
+    esp_matter_attr_val_t val = esp_matter_invalid(nullptr);
+    if (device->kind == BridgeKind::RelayFan) {
+        job->was_on = attribute::get_val(endpoint_id, FanControl::Id, FanControl::Attributes::FanMode::Id, &val) ==
+                          ESP_OK &&
+                      val.val.u8 != kFanModeOff;
+    } else {
+        job->was_on = attribute::get_val(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val) == ESP_OK &&
+                      val.val.b;
+    }
+    if (device->kind == BridgeKind::Dimmer && job->was_on) {
+        esp_matter_attr_val_t level = esp_matter_invalid(nullptr);
+        if (attribute::get_val(endpoint_id, LevelControl::Id, LevelControl::Attributes::CurrentLevel::Id, &level) ==
+            ESP_OK) {
+            job->level_percent = matter_level_to_percent(level.val.u8);
+        }
+    }
+
+    s_identify_busy = true;
+    if (xTaskCreate(identify_task, "identify", 3072, job, 4, nullptr) != pdPASS) {
+        s_identify_busy = false;
+        delete job;
+        ESP_LOGW(TAG, "Identify ep=%u: task create failed", endpoint_id);
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
 void push_all_states()
 {
     if (s_registry == nullptr) {

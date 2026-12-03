@@ -35,9 +35,10 @@ static void app_event_cb(const chip::DeviceLayer::ChipDeviceEvent *event, intptr
     }
 }
 
-static esp_err_t app_identification_cb(identification::callback_type_t, uint16_t, uint8_t, uint8_t, void *)
+static esp_err_t app_identification_cb(identification::callback_type_t type, uint16_t endpoint_id, uint8_t effect_id,
+                                       uint8_t, void *)
 {
-    return ESP_OK;
+    return bridge::handle_identify(type, endpoint_id, effect_id);
 }
 
 static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16_t endpoint_id, uint32_t cluster_id,
