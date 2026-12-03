@@ -34,6 +34,21 @@ menu "IPBuilding Gateway"
             Information NodeLabel, max 32 characters). Change via menuconfig;
             already-commissioned fabrics may keep the old name until re-added.
 
+    config MATTER_VENDOR_NAME
+        string "Matter manufacturer name (Basic Information VendorName)"
+        default "IPBuilding"
+        help
+            Shown as manufacturer in Apple Home / HA (max 32 characters).
+            Requires CUSTOM_DEVICE_INSTANCE_INFO_PROVIDER. Controllers read it
+            at commissioning: re-add the bridge to see a change.
+
+    config MATTER_PRODUCT_NAME
+        string "Matter product name (Basic Information ProductName)"
+        default "IPBuilding Gateway"
+        help
+            Shown as model in Apple Home / HA (max 32 characters). Same
+            caveats as MATTER_VENDOR_NAME.
+
     config VELDBUS_POLL_INTERVAL_MS
         int "Veldbus input poll interval (ms)"
         default 2000
