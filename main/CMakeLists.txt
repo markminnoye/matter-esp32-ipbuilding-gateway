@@ -14,6 +14,7 @@ idf_component_register(
         "veldbus/payloads/relay.cpp"
         "veldbus/payloads/dimmer.cpp"
         "veldbus/payloads/input.cpp"
+        "veldbus/state_refresh.cpp"
         "veldbus/udp_bus_manager.cpp"
         "lab/e1_command_test.cpp"
     INCLUDE_DIRS

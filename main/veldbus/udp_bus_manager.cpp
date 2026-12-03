@@ -4,6 +4,7 @@
 #include "poll_payloads.h"
 #include "registry/types.h"
 #include "span.h"
+#include "state_refresh.h"
 #include "veldbus/payloads/dimmer.h"
 #include "veldbus/payloads/relay.h"
 
@@ -40,6 +41,12 @@ constexpr int kCommandQueueDepth = 16;
 constexpr int kFieldBusReachabilityTimeoutMs = 5000;
 constexpr int kFieldBusProbeIntervalMs = 500;
 constexpr int kBootSweepChannelRetries = 3;
+// Runtime relay/dimmer status refresh (port of Python ActuatorStateRefresher,
+// IPBuilding-Gateway PRs #54-#56): re-read every configured channel every
+// 5 min, one query per 90 ms. No read after button events yet: that needs the
+// input module's getButtons mapping, which the firmware does not have.
+constexpr int kStateRefreshIntervalMs = 300000;
+constexpr int kStateRefreshQueryPacingMs = 90;
 
 struct OutboundCommand {
     char ip[16];
@@ -55,6 +62,8 @@ QueueHandle_t s_command_queue = nullptr;
 bool s_running = false;
 TickType_t s_next_input_poll = 0;
 TickType_t s_next_actuator_poll = 0;
+std::vector<RefreshQuery> s_refresh_queries;
+RefreshScheduler s_refresh(pdMS_TO_TICKS(kStateRefreshIntervalMs), pdMS_TO_TICKS(kStateRefreshQueryPacingMs));
 
 bool parse_ipv4(const char *text, in_addr_t *out)
 {
@@ -167,9 +176,12 @@ void drain_command_queue()
 }
 
 // Steady-state poll matches Python gateway/udp_bus.py (IPBox cadence):
-// input I0000 ~2 s; relay P0000 + dimmer I9900 ~20 s.
-// Per-channel relay status (I<CH>00) is boot-sweep only; runtime wall-switch
-// sync is unsolicited I000<CH><state> on the rx task.
+// input I0000 ~2 s; relay P0000 + dimmer I9900 ~20 s. These keepalives carry
+// no channel state (replies P000000000 / I0154999).
+// Wall buttons switch relays/dimmers peer-to-peer (input -> actuator, hub
+// absent) and the actuator answers the input module, not the hub, so nothing
+// unsolicited reaches the rx task. Channel state is re-read by the boot sweep
+// and at runtime by run_state_refresh_step() (periodic, every 5 min).
 void send_poll_due(TickType_t now)
 {
     if (s_registry == nullptr) {
@@ -209,6 +221,35 @@ void send_poll_due(TickType_t now)
     }
 }
 
+// Fire-and-forget runtime status refresh, one paced query per call. rx_task
+// owns the socket at runtime: replies (I000<CH><state>, I0154<ch><vv>) go
+// through DeviceRegistry::handle_packet(), which updates state and notifies
+// Matter listeners on change only. Never blocks poll_task; a sweep resumes
+// across ticks. Returns ticks until the refresh needs attention again.
+TickType_t run_state_refresh_step(TickType_t now)
+{
+    // Queued (Matter) commands go first; the refresh waits until they drained.
+    if (s_command_queue != nullptr && uxQueueMessagesWaiting(s_command_queue) > 0) {
+        return 1;
+    }
+
+    if (s_refresh.maybe_start(now, s_refresh_queries.size())) {
+        ESP_LOGI(TAG, "State refresh (periodic): %u channel status read(s)",
+                 static_cast<unsigned>(s_refresh_queries.size()));
+    }
+
+    const int index = s_refresh.next_query(now);
+    if (index >= 0 && static_cast<size_t>(index) < s_refresh_queries.size()) {
+        const auto &query = s_refresh_queries[static_cast<size_t>(index)];
+        const auto payload = Span<const uint8_t>(query.payload.data(), query.payload.size());
+        if (send_datagram(query.module_ip.c_str(), payload) == ESP_OK) {
+            ESP_LOGD(TAG, "TX refresh -> %s ch%d payload=%s", query.module_ip.c_str(), query.channel,
+                     format_poll_payload(payload).c_str());
+        }
+    }
+    return s_refresh.ticks_until_due(now);
+}
+
 void poll_task(void *arg)
 {
     (void)arg;
@@ -219,13 +260,17 @@ void poll_task(void *arg)
     while (s_running) {
         drain_command_queue();
 
-        const TickType_t now = xTaskGetTickCount();
+        TickType_t now = xTaskGetTickCount();
         if (static_cast<int32_t>(now - next_tick) >= 0) {
             send_poll_due(now);
             next_tick = now + pdMS_TO_TICKS(kPollTickMs);
         }
 
-        const TickType_t wait = static_cast<int32_t>(next_tick - now) > 0 ? next_tick - now : 1;
+        now = xTaskGetTickCount();
+        const TickType_t refresh_wait = run_state_refresh_step(now);
+
+        TickType_t wait = static_cast<int32_t>(next_tick - now) > 0 ? next_tick - now : 1;
+        wait = std::max<TickType_t>(1, std::min(wait, refresh_wait));
         ulTaskNotifyTake(pdTRUE, wait);
     }
     vTaskDelete(nullptr);
@@ -554,6 +599,8 @@ esp_err_t start(registry::DeviceRegistry &registry)
 
     s_next_input_poll = 0;
     s_next_actuator_poll = 0;
+    s_refresh_queries = build_refresh_queries(registry.active_modules());
+    s_refresh.reset(xTaskGetTickCount());
     s_running = true;
     if (xTaskCreate(poll_task, "udp_bus_poll", 4096, nullptr, configMAX_PRIORITIES - 3, &s_poll_task) != pdPASS) {
         s_running = false;
@@ -576,6 +623,8 @@ esp_err_t start(registry::DeviceRegistry &registry)
     }
 
     ESP_LOGI(TAG, "UdpBusManager started on %s:%d (source=%s)", eth_ip_str, kHubPort, network::get_eth_ip_source());
+    ESP_LOGI(TAG, "State refresh: %u channel(s) every %d s", static_cast<unsigned>(s_refresh_queries.size()),
+             kStateRefreshIntervalMs / 1000);
     return ESP_OK;
 }
 
@@ -604,6 +653,7 @@ void stop()
     }
     s_next_input_poll = 0;
     s_next_actuator_poll = 0;
+    s_refresh_queries.clear();
     s_registry = nullptr;
 }
 

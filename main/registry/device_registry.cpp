@@ -137,7 +137,8 @@ void DeviceRegistry::handle_dimmer(const std::string &module_ip, Span<const uint
     DimmerState next{status->level_percent, status->internal_value_code};
     dimmer_states_[key] = next;
 
-    ESP_LOGI(TAG, "REPLY dimmer %s ch%d level=%d%% (code=%s)", module_ip.c_str(), channel, next.level_percent,
+    // Unchanged replies (runtime state refresh every 300 s) stay at DEBUG.
+    ESP_LOGD(TAG, "REPLY dimmer %s ch%d level=%d%% (code=%s)", module_ip.c_str(), channel, next.level_percent,
              next.internal_value_code.c_str());
     if (old_level != next.level_percent) {
         ESP_LOGI(TAG, "REPLY dimmer %s ch%d changed: %d -> %d%%", module_ip.c_str(), channel, old_level,

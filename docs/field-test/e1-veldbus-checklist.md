@@ -83,6 +83,8 @@ Desk-lab partial acceptance is possible without IPBuilding VLAN. Full E1 accepta
 | Input decode unit tests pass | ☑ (see E1.1) | — |
 | `TX poll -> 10.10.1.50 payload=I0000` | N/A | ☑ |
 | Serial log on physical button press (`B-…E`) | N/A | ☑ [`2026-07-11-e1-input-listener.md`](evidence/2026-07-11-e1-input-listener.md) |
+| Periodic refresh: serial `State refresh (periodic)` every ~5 min; a relay and a dimmer switched by a wall button are corrected in Apple Home within ≤ 5 min | N/A | ☐ |
+| Button-targeted read (func1/func2 of the pressed button, Apple Home within ~3 s) — needs `getButtons` mapping in firmware | N/A | ☐ not implemented |
 
 ---
 
@@ -117,10 +119,11 @@ Poll replies are **not** channel state — they confirm the module is alive (mat
 | TX command | `TX command -> 10.10.1.40 payload=S1301000` | Hub dimmer level (bureau ch1, 30%, fade `000`) |
 | Boot sweep | `Boot sweep dimmer 10.10.1.40 ch1 -> 30%` | `I1000000` → `I0154130` at startup |
 | State (E1.3) | `REPLY relay … ch=10 state=on` | After `S`/`C` command or unsolicited status |
-| State (E1.3) | `REPLY dimmer … ch=1 level=30` | After dim command or level reply (`I0154030`) |
+| State (E1.3) | `REPLY dimmer … ch1 changed: 0 -> 30%` | After dim command or level reply (`I0154030`); unchanged levels at `DEBUG` |
 | Input poll | `TX poll -> 10.10.1.50 payload=I0000` | Hub poll to input module (required for slave mode) |
 | Input idle | `RX reply <- 10.10.1.50 … data=490252050204…45` | 13-byte idle after poll (`I\x02R` + status + `E`) |
 | Input (E1.5) | `REPLY input 10.10.1.50 button …: press/release` | Unsolicited `B-…E` on physical button |
+| State refresh | `State refresh (periodic): 28 channel status read(s)` | Every 300 s; replies go through the rx task, then `REPLY relay … changed` for each switched channel (Matter updated on change only) |
 
 At default log level (`INFO`), poll-ack and idle heartbeat are logged at `DEBUG` only — no `undecoded` warnings for these.
 

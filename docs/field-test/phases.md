@@ -72,6 +72,20 @@ Volledige taken en “done when”-criteria staan in het [design spec §11](../s
   bij haar eerste kanaal niets terugstuurt, wordt overgeslagen (max. ~2,5 s per
   offline module i.p.v. per kanaal). Late antwoorden (koud pad: tot ~3 s gemeten via
   de router) worden voor het juiste kanaal alsnog geseed. Veldtest op de ESP32 open.
+- **Runtime status-refresh relay + dimmer (2026-12-03): geïmplementeerd, veldtest open.**
+  Wandknoppen schakelen relays/dimmers peer-to-peer (input → actor, hub niet
+  betrokken; dimmerpad bevestigd met capture 2026-06-22). De actor antwoordt aan de
+  inputmodule, niet aan de hub, en `P0000`/`I9900` dragen geen kanaalstatus — Matter
+  bleef dus op de bootstatus staan tot reboot. `poll_task` herleest nu elk
+  geconfigureerd kanaal (`I<CH>00` relay, `I<ch>000000` dimmer, 90 ms tussen
+  queries) elke 300 s. Fire-and-forget:
+  antwoorden lopen via `rx_task` → `DeviceRegistry::handle_packet()`, dat Matter
+  alleen bij wijziging bijwerkt. Gequeuede commando's gaan voor; een sweep loopt
+  over meerdere ticks verder. Port van de periodieke sweep van Python
+  `ActuatorStateRefresher` (IPBuilding-Gateway #54–#56). **Open:** directe read van
+  alleen de func1/func2-uitgangen van een ingedrukte knop (Python #56) vraagt de
+  `getButtons`-mapping van de inputmodule, die de firmware nog niet heeft; tot dan
+  volgt Apple Home een wandknop binnen ≤ 5 min. Veldtest: periodieke correctie.
 - **Dimmer-fade:** `S`/`C` eindigen op `1<fade>` (000–255, ~0,1 s/eenheid);
   standaard nu `000` (direct), Python-pariteit #50.
 
