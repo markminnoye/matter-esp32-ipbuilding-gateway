@@ -5,6 +5,7 @@ idf_component_register(
         "network/network_manager.cpp"
         "matter/matter_init.cpp"
         "matter/matter_bridge.cpp"
+        "matter/device_info_provider.cpp"
         "config/config_store.cpp"
         "config/network_config.cpp"
         "config/storage.cpp"

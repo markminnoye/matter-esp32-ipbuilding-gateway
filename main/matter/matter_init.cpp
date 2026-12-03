@@ -1,5 +1,6 @@
 #include "matter_init.h"
 
+#include "device_info_provider.h"
 #include "matter_bridge.h"
 
 #include "esp_check.h"
@@ -57,6 +58,8 @@ esp_err_t init(registry::DeviceRegistry &registry)
     ESP_RETURN_ON_FALSE(node != nullptr, ESP_FAIL, TAG, "Failed to create Matter node");
 
     ESP_RETURN_ON_ERROR(bridge::create_endpoints(node, registry), TAG, "Bridge endpoint creation failed");
+
+    ESP_RETURN_ON_ERROR(device_info::install(), TAG, "Device info provider failed");
 
     ESP_RETURN_ON_ERROR(esp_matter::start(app_event_cb), TAG, "esp_matter::start failed");
 

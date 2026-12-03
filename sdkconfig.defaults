@@ -66,3 +66,8 @@ CONFIG_ESP_MATTER_MEM_ALLOC_MODE_EXTERNAL=y
 # Veldbus poll cadence (IPBox parity: input ~2 s, relay/dimmer ~20 s)
 CONFIG_VELDBUS_POLL_INTERVAL_MS=2000
 CONFIG_VELDBUS_ACTUATOR_POLL_INTERVAL_MS=20000
+
+# Basic Information VendorName / ProductName from main/Kconfig.projbuild
+# (MATTER_VENDOR_NAME / MATTER_PRODUCT_NAME) instead of CHIP's
+# TEST_VENDOR / TEST_PRODUCT. Rest of the device-instance data unchanged.
+CONFIG_CUSTOM_DEVICE_INSTANCE_INFO_PROVIDER=y
