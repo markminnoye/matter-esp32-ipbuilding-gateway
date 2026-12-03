@@ -67,6 +67,11 @@ Volledige taken en “done when”-criteria staan in het [design spec §11](../s
   CurrentLevel uit die seed. Nog steeds geen HTTP-hydration — blijft UDP/1001.
   Veldtest: serial `Boot sweep dimmer … ch<n> -> <x>%` en Apple Home toont het
   juiste niveau na herstart.
+- **Boot sweep robuustheid (2026-12-03):** modules antwoorden op elk kanaalnummer,
+  ook onbestaande (`I3000` → `I000300000`, `I5000000` → `I0154500`). Een module die
+  bij haar eerste kanaal niets terugstuurt, wordt overgeslagen (max. ~2,5 s per
+  offline module i.p.v. per kanaal). Late antwoorden (koud pad: tot ~3 s gemeten via
+  de router) worden voor het juiste kanaal alsnog geseed. Veldtest op de ESP32 open.
 - **Dimmer-fade:** `S`/`C` eindigen op `1<fade>` (000–255, ~0,1 s/eenheid);
   standaard nu `000` (direct), Python-pariteit #50.
 
