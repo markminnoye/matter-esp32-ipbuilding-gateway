@@ -168,18 +168,10 @@ void DeviceRegistry::handle_input(const std::string &module_ip, Span<const uint8
         return;
     }
 
-    const char *action = nullptr;
     if (event->type == veldbus::payloads::InputEventType::Press) {
-        action = "press";
+        ESP_LOGI(TAG, "REPLY input %s button %s: press", module_ip.c_str(), event->id_hex.c_str());
     } else if (event->type == veldbus::payloads::InputEventType::Release) {
-        action = "release";
-    }
-    if (action == nullptr) {
-        return;
-    }
-    ESP_LOGI(TAG, "REPLY input %s button %s: %s", module_ip.c_str(), event->id_hex.c_str(), action);
-    if (button_listener_) {
-        button_listener_(module_ip, ButtonEvent{action, event->id_hex});
+        ESP_LOGI(TAG, "REPLY input %s button %s: release", module_ip.c_str(), event->id_hex.c_str());
     }
 }
 

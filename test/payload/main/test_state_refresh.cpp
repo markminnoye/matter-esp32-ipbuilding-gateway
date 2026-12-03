@@ -11,12 +11,10 @@ using ipbuilding::registry::ModuleConfig;
 using ipbuilding::registry::ModuleType;
 using ipbuilding::veldbus::build_refresh_queries;
 using ipbuilding::veldbus::RefreshScheduler;
-using ipbuilding::veldbus::RefreshTrigger;
 
 namespace {
 
 constexpr uint32_t kInterval = 300000;
-constexpr uint32_t kAfterEvent = 500;
 constexpr uint32_t kPacing = 90;
 
 ModuleConfig module(const char *ip, ModuleType type, std::vector<int> channels)
@@ -89,18 +87,18 @@ TEST_CASE("refresh queries skip inactive channels and invalid dimmer channels", 
 
 TEST_CASE("refresh scheduler: periodic sweep every interval, paced", "[state_refresh]")
 {
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
+    RefreshScheduler scheduler(kInterval, kPacing);
     uint32_t now = 1000;
     scheduler.reset(now);
 
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None), static_cast<int>(scheduler.maybe_start(now, 3)));
+    TEST_ASSERT_FALSE(scheduler.maybe_start(now, 3));
     TEST_ASSERT_EQUAL(kInterval, scheduler.ticks_until_due(now));
     TEST_ASSERT_EQUAL(-1, scheduler.next_query(now));
 
     now += kInterval - 1;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None), static_cast<int>(scheduler.maybe_start(now, 3)));
+    TEST_ASSERT_FALSE(scheduler.maybe_start(now, 3));
     now += 1;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::Periodic), static_cast<int>(scheduler.maybe_start(now, 3)));
+    TEST_ASSERT_TRUE(scheduler.maybe_start(now, 3));
 
     TEST_ASSERT_EQUAL(0, scheduler.next_query(now));
     TEST_ASSERT_EQUAL(-1, scheduler.next_query(now + kPacing - 1));  // pacing not elapsed
@@ -115,85 +113,37 @@ TEST_CASE("refresh scheduler: periodic sweep every interval, paced", "[state_ref
     TEST_ASSERT_EQUAL(kInterval - 3 * kPacing, scheduler.ticks_until_due(now + 3 * kPacing));
 }
 
-TEST_CASE("refresh scheduler: button events debounce, one sweep after the last", "[state_refresh]")
+TEST_CASE("refresh scheduler: a sweep resumes across ticks and never overlaps", "[state_refresh]")
 {
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
-    uint32_t now = 0;
-    scheduler.reset(now);
-
-    scheduler.notify_button_event(now);       // press
-    now += 400;
-    scheduler.notify_button_event(now);       // release pushes the deadline
-    TEST_ASSERT_EQUAL(kAfterEvent, scheduler.ticks_until_due(now));
-
-    now += kAfterEvent - 1;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None), static_cast<int>(scheduler.maybe_start(now, 2)));
-    now += 1;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::ButtonEvent),
-                      static_cast<int>(scheduler.maybe_start(now, 2)));
-    TEST_ASSERT_FALSE(scheduler.button_pending());
-    TEST_ASSERT_EQUAL(2, run_sweep(scheduler, now));
-
-    // Exactly one sweep; the periodic deadline was re-armed by the button sweep.
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None), static_cast<int>(scheduler.maybe_start(now, 2)));
-    TEST_ASSERT_TRUE(scheduler.ticks_until_due(now) > kInterval - 1000);
-}
-
-TEST_CASE("refresh scheduler: button during a sweep queues one follow-up, no overlap", "[state_refresh]")
-{
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
+    RefreshScheduler scheduler(kInterval, kPacing);
     uint32_t now = 0;
     scheduler.reset(now);
     now = kInterval;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::Periodic), static_cast<int>(scheduler.maybe_start(now, 30)));
+    TEST_ASSERT_TRUE(scheduler.maybe_start(now, 30));
     TEST_ASSERT_EQUAL(0, scheduler.next_query(now));
 
-    scheduler.notify_button_event(now);
-    // Still running: a second start is refused even once the deadline passes.
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None),
-                      static_cast<int>(scheduler.maybe_start(now + kAfterEvent, 30)));
+    // Still running one interval later (e.g. long command backlog): no restart.
+    TEST_ASSERT_FALSE(scheduler.maybe_start(now + kInterval, 30));
 
     now += kPacing;
     TEST_ASSERT_EQUAL(29, run_sweep(scheduler, now));  // resumes where it was, index 1..29
-    TEST_ASSERT_TRUE(scheduler.button_pending());
-
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::ButtonEvent),
-                      static_cast<int>(scheduler.maybe_start(now, 30)));
-    TEST_ASSERT_EQUAL(30, run_sweep(scheduler, now));
-    TEST_ASSERT_FALSE(scheduler.button_pending());
-}
-
-TEST_CASE("refresh scheduler: follow-up sweep keeps the pacing gap", "[state_refresh]")
-{
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
-    uint32_t now = 0;
-    scheduler.reset(now);
-    scheduler.notify_button_event(now);
-    now = kAfterEvent;
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::ButtonEvent), static_cast<int>(scheduler.maybe_start(now, 1)));
-    TEST_ASSERT_EQUAL(0, scheduler.next_query(now));
-    TEST_ASSERT_FALSE(scheduler.in_progress());
-
-    scheduler.notify_button_event(now - kAfterEvent);  // event already past its debounce window
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::ButtonEvent), static_cast<int>(scheduler.maybe_start(now, 1)));
-    TEST_ASSERT_EQUAL(-1, scheduler.next_query(now));
-    TEST_ASSERT_EQUAL(0, scheduler.next_query(now + kPacing));
 }
 
 TEST_CASE("refresh scheduler: no channels configured never starts a sweep", "[state_refresh]")
 {
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
+    RefreshScheduler scheduler(kInterval, kPacing);
     scheduler.reset(0);
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::None), static_cast<int>(scheduler.maybe_start(kInterval, 0)));
+    TEST_ASSERT_FALSE(scheduler.maybe_start(kInterval, 0));
     TEST_ASSERT_FALSE(scheduler.in_progress());
     TEST_ASSERT_EQUAL(-1, scheduler.next_query(kInterval));
 }
 
 TEST_CASE("refresh scheduler: tick counter wrap-around", "[state_refresh]")
 {
-    RefreshScheduler scheduler(kInterval, kAfterEvent, kPacing);
+    RefreshScheduler scheduler(kInterval, kPacing);
     uint32_t now = 0xFFFFFFFFu - 100;
     scheduler.reset(now);
+    TEST_ASSERT_FALSE(scheduler.maybe_start(now + kInterval - 1, 1));
     now += kInterval;  // wraps
-    TEST_ASSERT_EQUAL(static_cast<int>(RefreshTrigger::Periodic), static_cast<int>(scheduler.maybe_start(now, 1)));
+    TEST_ASSERT_TRUE(scheduler.maybe_start(now, 1));
 }

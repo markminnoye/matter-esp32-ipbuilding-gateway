@@ -1,13 +1,18 @@
 #pragma once
 
-// Runtime relay/dimmer status refresh — port of Python gateway
-// gateway/state_poll.py ActuatorStateRefresher (IPBuilding-Gateway PRs #54, #55).
+// Runtime relay/dimmer status refresh — port of the periodic part of Python
+// gateway/state_poll.py ActuatorStateRefresher (IPBuilding-Gateway PRs #54-#56).
 //
 // Why: input modules switch relays and dimmers peer-to-peer (input -> actuator,
 // hub absent; dimmer path proven by capture 2026-06-22). The actuator answers
 // the input module, not the hub, and the P0000/I9900 keepalives carry no channel
 // state. Without re-reading channel state, Matter keeps the boot-time state until
 // reboot (stale ch18/ch23 on the live install, 2026-12-03).
+//
+// Not ported (yet): Python PR #56 reads only a pressed button's func1/func2
+// targets right after a B-…E event. That needs the input module's getButtons
+// mapping, which the firmware does not have (devices.json lists modules and
+// channels only), so the firmware does the periodic full sweep alone.
 //
 // Pure logic, no FreeRTOS/lwIP: times are plain tick counts so the scheduler is
 // unit-testable on host (test/payload). udp_bus_manager drives it from poll_task.
@@ -33,35 +38,26 @@ struct RefreshQuery {
 // and dimmer channels the encoder rejects are skipped.
 std::vector<RefreshQuery> build_refresh_queries(const std::vector<registry::ModuleConfig> &modules);
 
-enum class RefreshTrigger { None, Periodic, ButtonEvent };
-
-const char *refresh_trigger_to_string(RefreshTrigger trigger);
-
-// Schedules refresh sweeps and paces their queries. A sweep is a pass over N
-// queries sent one per `pacing` ticks; it starts when the periodic deadline or
-// the post-button deadline passes. Each button event pushes the post-button
-// deadline (debounce). A button event during a sweep queues one follow-up
-// sweep; sweeps never overlap. Tick arithmetic is wrap-safe.
+// Schedules periodic refresh sweeps and paces their queries. A sweep is a pass
+// over N queries sent one per `pacing` ticks; it starts when the periodic
+// deadline passes, and the next deadline is one interval after that start.
+// Sweeps never overlap. Tick arithmetic is wrap-safe.
 class RefreshScheduler {
 public:
-    RefreshScheduler(uint32_t interval_ticks, uint32_t after_event_ticks, uint32_t pacing_ticks);
+    RefreshScheduler(uint32_t interval_ticks, uint32_t pacing_ticks);
 
-    // Arms the periodic deadline at now + interval and drops any pending sweep.
+    // Arms the periodic deadline at now + interval and drops any running sweep.
     void reset(uint32_t now);
 
-    // A wall-button event (B-…E press/release) was seen at `now`.
-    void notify_button_event(uint32_t now);
-
     // Starts a sweep over `query_count` queries if one is due and none runs.
-    // Returns what triggered it, or None. A start re-arms the periodic deadline.
-    RefreshTrigger maybe_start(uint32_t now, std::size_t query_count);
+    // Returns true when a sweep started.
+    bool maybe_start(uint32_t now, std::size_t query_count);
 
     // Index of the query to send now, or -1 when none is due (no sweep, or
     // pacing not elapsed). The caller sends it; the sweep ends after the last.
     int next_query(uint32_t now);
 
     bool in_progress() const { return in_progress_; }
-    bool button_pending() const { return button_pending_; }
 
     // Ticks until the scheduler next needs attention (next paced query, next
     // sweep deadline). 0 when something is due now.
@@ -75,13 +71,9 @@ private:
     }
 
     uint32_t interval_;
-    uint32_t after_event_;
     uint32_t pacing_;
 
     uint32_t next_periodic_ = 0;
-    bool button_pending_ = false;
-    uint32_t button_deadline_ = 0;
-
     bool in_progress_ = false;
     std::size_t index_ = 0;
     std::size_t count_ = 0;

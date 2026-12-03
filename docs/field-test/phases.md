@@ -78,11 +78,14 @@ Volledige taken en “done when”-criteria staan in het [design spec §11](../s
   inputmodule, niet aan de hub, en `P0000`/`I9900` dragen geen kanaalstatus — Matter
   bleef dus op de bootstatus staan tot reboot. `poll_task` herleest nu elk
   geconfigureerd kanaal (`I<CH>00` relay, `I<ch>000000` dimmer, 90 ms tussen
-  queries) elke 300 s en 0,5 s na de laatste `B-…E` (debounced). Fire-and-forget:
+  queries) elke 300 s. Fire-and-forget:
   antwoorden lopen via `rx_task` → `DeviceRegistry::handle_packet()`, dat Matter
   alleen bij wijziging bijwerkt. Gequeuede commando's gaan voor; een sweep loopt
-  over meerdere ticks verder. Port van Python `ActuatorStateRefresher`
-  (IPBuilding-Gateway #54/#55). Veldtest: wandknop → Apple Home volgt binnen ~3 s.
+  over meerdere ticks verder. Port van de periodieke sweep van Python
+  `ActuatorStateRefresher` (IPBuilding-Gateway #54–#56). **Open:** directe read van
+  alleen de func1/func2-uitgangen van een ingedrukte knop (Python #56) vraagt de
+  `getButtons`-mapping van de inputmodule, die de firmware nog niet heeft; tot dan
+  volgt Apple Home een wandknop binnen ≤ 5 min. Veldtest: periodieke correctie.
 - **Dimmer-fade:** `S`/`C` eindigen op `1<fade>` (000–255, ~0,1 s/eenheid);
   standaard nu `000` (direct), Python-pariteit #50.
 

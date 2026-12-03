@@ -83,8 +83,8 @@ Desk-lab partial acceptance is possible without IPBuilding VLAN. Full E1 accepta
 | Input decode unit tests pass | ☑ (see E1.1) | — |
 | `TX poll -> 10.10.1.50 payload=I0000` | N/A | ☑ |
 | Serial log on physical button press (`B-…E`) | N/A | ☑ [`2026-07-11-e1-input-listener.md`](evidence/2026-07-11-e1-input-listener.md) |
-| Runtime state refresh: press a wall button (relay and dimmer) — serial `State refresh (after button event)`, **Apple Home follows within ~3 s** | N/A | ☐ |
-| Periodic refresh: serial `State refresh (periodic)` every ~5 min; a channel switched while the hub missed the event is corrected | N/A | ☐ |
+| Periodic refresh: serial `State refresh (periodic)` every ~5 min; a relay and a dimmer switched by a wall button are corrected in Apple Home within ≤ 5 min | N/A | ☐ |
+| Button-targeted read (func1/func2 of the pressed button, Apple Home within ~3 s) — needs `getButtons` mapping in firmware | N/A | ☐ not implemented |
 
 ---
 
@@ -123,8 +123,7 @@ Poll replies are **not** channel state — they confirm the module is alive (mat
 | Input poll | `TX poll -> 10.10.1.50 payload=I0000` | Hub poll to input module (required for slave mode) |
 | Input idle | `RX reply <- 10.10.1.50 … data=490252050204…45` | 13-byte idle after poll (`I\x02R` + status + `E`) |
 | Input (E1.5) | `REPLY input 10.10.1.50 button …: press/release` | Unsolicited `B-…E` on physical button |
-| State refresh | `State refresh (after button event): 28 channel status read(s)` | 0.5 s after the last button event (each event pushes the deadline); then `REPLY relay … changed` for each switched channel |
-| State refresh | `State refresh (periodic): …` | Every 300 s; replies go through the rx task, Matter updated on change only |
+| State refresh | `State refresh (periodic): 28 channel status read(s)` | Every 300 s; replies go through the rx task, then `REPLY relay … changed` for each switched channel (Matter updated on change only) |
 
 At default log level (`INFO`), poll-ack and idle heartbeat are logged at `DEBUG` only — no `undecoded` warnings for these.
 

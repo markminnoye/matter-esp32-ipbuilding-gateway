@@ -10,7 +10,7 @@ Firmware version is `PROJECT_VER` in the root `CMakeLists.txt` (Matter software 
 ### Added
 
 - **IP0300PoE:** dimmer-statussweep bij boot via `I<ch>000000` → `I0154<ch><vv>`, één query per geconfigureerd dimmerkanaal (zelfde sweep als relay, RE-evidence 2026-08-05). Matter Dimmable Light-endpoints starten nu met het echte niveau in plaats van "uit". Pariteit met Python `sweep_dimmer_states`.
-- **Runtime status-refresh (relay + dimmer):** elk geconfigureerd kanaal wordt elke 300 s en 0,5 s na de laatste wandknop-event (`B-…E`, debounced) opnieuw gelezen (`I<CH>00` / `I<ch>000000`, 90 ms tussen queries). Wandknoppen schakelen peer-to-peer zonder de hub, dus Matter/Apple Home bleef tot reboot op de oude stand staan. Antwoorden lopen via de rx-task en werken Matter alleen bij wijziging bij. Port van Python `ActuatorStateRefresher` (IPBuilding-Gateway #54, #55).
+- **Runtime status-refresh (relay + dimmer):** elk geconfigureerd kanaal wordt elke 300 s opnieuw gelezen (`I<CH>00` / `I<ch>000000`, 90 ms tussen queries). Wandknoppen schakelen peer-to-peer zonder de hub, dus Matter/Apple Home bleef tot reboot op de oude stand staan. Antwoorden lopen via de rx-task en werken Matter alleen bij wijziging bij. Port van de periodieke sweep van Python `ActuatorStateRefresher` (IPBuilding-Gateway #54–#56). Nog niet geport: de gerichte read van func1/func2 van de ingedrukte knop (Python #56) — de firmware heeft de `getButtons`-mapping van de inputmodule niet.
 - **IP0300PoE:** fade-veld in `S`/`C`-frames (`1<fade>`, 000–255) als optionele parameter van `encode_dim_command` / `encode_dim_off`; een fade buiten 0–255 wordt niet verstuurd (module wrapt).
 
 ### Changed
