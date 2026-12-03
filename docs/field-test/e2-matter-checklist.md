@@ -123,6 +123,7 @@ Achtergrond: esp_matter's standaard `StartUpOnOff = 0` deed de bridge bij elke b
 | „Identificeer” in Apple Home (setup of accessoire-instellingen) laat de echte lamp/relay 2× knipperen (1 s stappen) en zet ze terug in de oorspronkelijke stand | ☐ |
 | Serial: `Identify ep=… "<naam>": blink 2x, restore on/off` gevolgd door `TX command ->`-regels | ☐ |
 | Dimmer die aan stond: na het knipperen terug op hetzelfde niveau | ☐ |
+| Accessoire-details tonen fabrikant „IPBuilding”, model `IP0200PoE`/`IP0300PoE`, serienummer = entity-id (niet „Unknown”) | ☐ |
 | `semantic_type: switch` (bv. „Keuken rookmelder”) verschijnt als stopcontact; „Weergeven als” werkt | ☐ |
 | Plug-in Unit: aan/uit-stand in Apple Home volgt de echte relay (bij openen app, na toggle, na wandknop) — hertest van het probleem van 2026-07-12 | ☐ |
 

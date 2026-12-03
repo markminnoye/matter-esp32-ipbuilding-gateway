@@ -9,12 +9,14 @@
 #include "esp_matter.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 #include <app-common/zap-generated/cluster-enums.h>
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <lib/support/TypeTraits.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -121,8 +123,25 @@ uint8_t percent_to_matter_level(int percent)
 // Bridged Node endpoint with NodeLabel (design spec §7.4: `name` as user-visible
 // label) and UniqueID (stable identity across endpoint-id shifts). The device
 // type clusters are added onto this endpoint afterwards.
+// Sets a char-string attribute of BridgedDeviceBasicInformation, creating it
+// when bridged_node::create() did not.
+using CreateStringAttr = attribute_t *(*)(cluster_t *, char *, uint16_t);
+void set_bdbi_string(cluster_t *bdbi, uint32_t attribute_id, CreateStringAttr create, const char *value,
+                     size_t max_len)
+{
+    char buf[65] = {};
+    strncpy(buf, value, std::min(max_len, sizeof(buf) - 1));
+    attribute_t *attr = attribute::get(bdbi, attribute_id);
+    if (attr != nullptr) {
+        esp_matter_attr_val_t val = esp_matter_char_str(buf, strlen(buf));
+        attribute::set_val(attr, &val, false);
+    } else {
+        create(bdbi, buf, strlen(buf));
+    }
+}
+
 endpoint_t *create_bridged_node(node_t *node, endpoint_t *aggregator, const std::string &name,
-                                const std::string &entity_id)
+                                const std::string &entity_id, const char *model)
 {
     endpoint::bridged_node::config_t config;
     endpoint_t *ep = endpoint::bridged_node::create(node, &config, ENDPOINT_FLAG_BRIDGE, nullptr);
@@ -150,6 +169,16 @@ endpoint_t *create_bridged_node(node_t *node, endpoint_t *aggregator, const std:
         } else {
             bdbi_attrs::attribute::create_unique_id(bdbi, unique_id, strlen(unique_id));
         }
+
+        // Shown per accessory in Apple Home (was "Unknown"): manufacturer,
+        // model = IPBuilding module type, serial = entity id (ip:type:ch).
+        namespace BdbiAttrs = BridgedDeviceBasicInformation::Attributes;
+        set_bdbi_string(bdbi, BdbiAttrs::VendorName::Id, bdbi_attrs::attribute::create_vendor_name,
+                        CONFIG_MATTER_VENDOR_NAME, bdbi_attrs::k_max_vendor_name_length);
+        set_bdbi_string(bdbi, BdbiAttrs::ProductName::Id, bdbi_attrs::attribute::create_product_name, model,
+                        bdbi_attrs::k_max_product_name_length);
+        set_bdbi_string(bdbi, BdbiAttrs::SerialNumber::Id, bdbi_attrs::attribute::create_serial_number,
+                        entity_id.c_str(), bdbi_attrs::k_max_serial_number_length);
     } else {
         ESP_LOGW(TAG, "No BridgedDeviceBasicInformation cluster on %s — no NodeLabel", entity_id.c_str());
     }
@@ -164,7 +193,7 @@ esp_err_t create_relay_endpoint(node_t *node, endpoint_t *aggregator, const regi
                                 const registry::ChannelConfig &channel, const registry::DeviceRegistry &registry)
 {
     const std::string entity_id = registry::make_entity_id(module.ip, registry::ModuleType::Relay, channel.ch);
-    endpoint_t *ep = create_bridged_node(node, aggregator, channel.name, entity_id);
+    endpoint_t *ep = create_bridged_node(node, aggregator, channel.name, entity_id, "IP0200PoE");
     ESP_RETURN_ON_FALSE(ep != nullptr, ESP_FAIL, TAG, "Failed to create relay endpoint for %s", entity_id.c_str());
 
     // Seeded by the UDP boot sweep (udp_bus_manager::start(), before this
@@ -222,7 +251,7 @@ esp_err_t create_dimmer_endpoint(node_t *node, endpoint_t *aggregator, const reg
                                  const registry::ChannelConfig &channel, const registry::DeviceRegistry &registry)
 {
     const std::string entity_id = registry::make_entity_id(module.ip, registry::ModuleType::Dimmer, channel.ch);
-    endpoint_t *ep = create_bridged_node(node, aggregator, channel.name, entity_id);
+    endpoint_t *ep = create_bridged_node(node, aggregator, channel.name, entity_id, "IP0300PoE");
     ESP_RETURN_ON_FALSE(ep != nullptr, ESP_FAIL, TAG, "Failed to create dimmer endpoint for %s", entity_id.c_str());
 
     // Seeded by the UDP boot sweep (I<ch>000000 -> I0154<ch><vv>, RE evidence
