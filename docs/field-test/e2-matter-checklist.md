@@ -89,7 +89,7 @@ Serial toont bij boot de mapping: `Endpoint <id> <- <ip>:<type>:<ch> "<naam>"`.
 | Dimmer "aan" na "uit" herstelt het slider-niveau (niet 100%) | N/A | ☑ |
 | **Fan:** toggle én speed-slider vanuit Apple Home schakelen relay — bevestig of PercentSetting-writes ook FanMode zetten (aanname fan-server) | N/A | ☑ |
 | Geen command-echo-loop (sync-update triggert geen TX) | ☑ | ☑ |
-| **Geen TX bij boot (2026-12-03):** tussen `Boot sweep …` en `State sync active … commands enabled` verschijnt geen enkele `TX command ->` en schakelt geen lamp | ☐ | ☐ |
+| **Geen TX bij boot (2026-12-03):** tussen `Boot sweep …` en `State sync active … commands enabled` verschijnt geen enkele `TX command ->` en schakelt geen lamp — zie E2.4b | ☑ | ☑ |
 
 ### E2.4b — Geen TX bij boot (regressietest bug 2026-12-03)
 
@@ -97,17 +97,23 @@ Achtergrond: esp_matter's standaard `StartUpOnOff = 0` deed de bridge bij elke b
 
 1. Zet minstens één dimmerkanaal en één relaykanaal **aan** (wandknop of Apple Home) en laat één kanaal van elk type **uit**.
 2. **Boot met fabric:** reset de ESP32 (RST-knop of `idf.py -p /dev/cu.usbmodem* monitor` → Ctrl-T Ctrl-R) en volg de seriële log tot `State sync active (veldbus -> Matter attributes); Matter -> veldbus commands enabled`.
-3. **Boot zonder fabric (zwaarste geval, oorspronkelijke bug):** `parttool.py --port /dev/cu.usbmodem* erase_partition --partition-name=nvs`, reset, en volg opnieuw de log. Daarna opnieuw commissioneren in Apple Home.
+3. **Boot zonder fabric (zwaarste geval, oorspronkelijke bug):** `parttool.py --port /dev/cu.usbmodem* --partition-table-offset 0xc000 erase_partition --partition-name=nvs` (partitietabel staat op `0xc000`, niet op de standaard `0x8000` — zonder die optie: *Partition does not exist*), reset, en volg opnieuw de log. Daarna opnieuw commissioneren in Apple Home.
 4. Controleer bij beide boots:
 
 | Check | Boot met fabric | Boot na NVS-erase |
 |-------|-----------------|-------------------|
-| Geen `TX command ->` en geen `Matter -> veldbus:` tussen `Boot sweep complete` en `… commands enabled` | ☐ | ☐ |
-| Lampen die aan stonden blijven fysiek aan, uit blijft uit (ook dimniveau ongewijzigd) | ☐ | ☐ |
-| Eventuele `Startup write ep=… ignored (no veldbus TX)`-regels: noteren (ze zijn verwacht en onschadelijk) | ☐ | ☐ |
-| `Sync veldbus -> Matter: … ep=… on/level=…` voor elk kanaal uit de boot sweep | ☐ | ☐ |
+| Geen `TX command ->` en geen `Matter -> veldbus:` tussen `Boot sweep complete` en `… commands enabled` | ☑ | ☑ |
+| Lampen die aan stonden blijven fysiek aan, uit blijft uit (ook dimniveau ongewijzigd) | ☑ | ☑ |
+| Eventuele `Startup write ep=… ignored (no veldbus TX)`-regels: noteren (ze zijn verwacht en onschadelijk) | ☑ geen | ☑ 1× (ep=6 LevelControl) |
+| `Sync veldbus -> Matter: … ep=… on/level=…` voor elk kanaal uit de boot sweep | ☑ | ☑ |
 | Apple Home toont na het openen de echte stand (aan/uit + dimniveau) | ☐ | ☐ |
 | Daarna: toggle en dim vanuit Apple Home sturen wél `TX command ->` (commandopad niet geblokkeerd) | ☐ | ☐ |
+
+**Resultaat 2026-12-03** (firmware `claude/matter-startup-no-tx`, ESP-IDF v5.5.6, live installatie; relay `.30` ch10 aan, dimmer `.40` ch0 aan op 100 %, overige kanalen uit):
+
+- *Boot met fabric* (flash + reset): 0× `TX command` in 45 s log; alle 5 endpoints gesynct vanuit de boot sweep; lampen ongewijzigd.
+- *Boot na NVS-erase*: 0× `TX command` in 50 s log; 1× `Startup write ep=6 "Bureau [40.1.2]" cluster=0x0008 attr=0x0000 ignored (no veldbus TX)` (LevelControl-init van het dimmerkanaal dat uit stond); lampen ongewijzigd. Vóór de fix stuurde exact deze boot `C0001000` + `C1001000`.
+- Nog open: Apple Home-weergave en commandopad na hercommissioning (laatste twee rijen).
 
 ## MVP-gate (beslist A3, herzien 2026-07-12)
 
